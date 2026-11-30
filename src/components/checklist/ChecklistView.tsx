@@ -4,7 +4,9 @@ import {
   getActiveDailyChecklistItemsForDate,
   getChecklistTrackingStartDate,
   getPriorityItemsForEntry,
-  formatPriorityItemsToPlanNotes
+  formatPriorityItemsToPlanNotes,
+  findBestWeeklyPlanForDate,
+  getWeekNumberForDate
 } from '../../context/StorageContext';
 import { ChecklistItem, ChecklistRecurrence } from '../../types/schema';
 import {
@@ -273,7 +275,9 @@ export const ChecklistView: React.FC = () => {
     gwsSessions,
     todayDate,
     selectedDate,
+    setSelectedDate,
     selectedWeekId,
+    weeklyPlans,
     getEntryForDate,
     saveDailyEntry,
     setActiveTab,
@@ -313,6 +317,12 @@ export const ChecklistView: React.FC = () => {
 
   const monthKey = selectedDate.slice(0, 7);
   const weekLabel = selectedWeekId.replace('week_', 'Week ');
+  const activeWeekPlan = weeklyPlans[selectedWeekId];
+  const todayWeekId =
+    findBestWeeklyPlanForDate(todayDate, weeklyPlans)?.id ||
+    `week_${getWeekNumberForDate(todayDate, weeklyPlans['week_1']?.startDate)}`;
+  const todayWeekLabel = todayWeekId.replace('week_', 'Week ');
+  const isViewingDifferentPeriod = selectedDate !== todayDate || selectedWeekId !== todayWeekId;
 
   const currentDayEntry = getEntryForDate(selectedDate);
   const todayPriorities = getPriorityItemsForEntry(currentDayEntry);
@@ -747,7 +757,15 @@ export const ChecklistView: React.FC = () => {
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-xs text-slate-400">{section.subtitle}</p>
+            <p className="mt-0.5 text-xs text-slate-400">
+              {section.recurrence === 'weekly'
+                ? `Resets every Monday · ${weekLabel}${
+                    activeWeekPlan?.startDate && activeWeekPlan?.endDate
+                      ? ` (${activeWeekPlan.startDate.slice(5)} – ${activeWeekPlan.endDate.slice(5)})`
+                      : ''
+                  }`
+                : section.subtitle}
+            </p>
           </div>
         </div>
 
@@ -1056,6 +1074,21 @@ export const ChecklistView: React.FC = () => {
             className="shrink-0 underline hover:text-emerald-200"
           >
             Open Daily Plan →
+          </button>
+        </div>
+      )}
+      {isViewingDifferentPeriod && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          <span>
+            Viewing <strong className="font-mono text-amber-100">{selectedDate}</strong> ({weekLabel}) — not today (
+            <strong className="font-mono text-amber-100">{todayDate}</strong> · {todayWeekLabel}). Weekly items show that week&apos;s checkmarks.
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelectedDate(todayDate)}
+            className="shrink-0 rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400"
+          >
+            Jump to Today ({todayWeekLabel})
           </button>
         </div>
       )}

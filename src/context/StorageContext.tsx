@@ -2003,7 +2003,15 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const currentRealDate = getTodayDateString();
       setTodayDate(prevToday => {
         if (prevToday !== currentRealDate) {
-          setSelectedDateState(prevSelected => (prevSelected === prevToday ? currentRealDate : prevSelected));
+          if (selectedDateRef.current === prevToday) {
+            selectedDateRef.current = currentRealDate;
+            try {
+              localStorage.setItem(STORAGE_KEYS.SELECTED_DATE, currentRealDate);
+            } catch {
+              // ignore
+            }
+            setSelectedDateState(currentRealDate);
+          }
           return currentRealDate;
         }
         return prevToday;
@@ -5163,7 +5171,23 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (changedTemplates) commitTemplates(state.templates);
     if (changedDaily && nextDaily) commitDailyEntries(nextDaily);
     if (changedGws) commitGwsSessions(state.gwsSessions);
-    if (changedWeekly && nextWeekly) commitWeeklyPlans(nextWeekly);
+    if (changedWeekly && nextWeekly) {
+      commitWeeklyPlans(nextWeekly);
+      const { weekId: syncedWeekId } = resolveWeekForDate(
+        selectedDateRef.current,
+        nextWeekly,
+        selectedWeekIdRef.current
+      );
+      if (syncedWeekId && syncedWeekId !== selectedWeekIdRef.current) {
+        selectedWeekIdRef.current = syncedWeekId;
+        setSelectedWeekIdState(syncedWeekId);
+        try {
+          localStorage.setItem(SELECTED_WEEK_ID_KEY, syncedWeekId);
+        } catch {
+          // ignore
+        }
+      }
+    }
     if (changedMonthly && nextMonthly) commitMonthlyPlans(nextMonthly);
     if (changedQuarterly && nextQuarterly) commitQuarterlyPlans(nextQuarterly);
     if (changedYearly && nextYearly) commitYearlyPlans(nextYearly);
@@ -6149,6 +6173,11 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 
     const realToday = getTodayDateString();
+    const currentWeekKeyForMerge = selectedWeekIdRef.current;
+    const todayWeekKeyForMerge =
+      findBestWeeklyPlanForDate(realToday, mergedWeeklyPlans)?.id ||
+      `week_${getWeekNumberForDate(realToday, mergedWeeklyPlans['week_1']?.startDate)}`;
+    const currentMonthKeyForMerge = realToday.slice(0, 7);
     const mergedChecklistItems = mergeCollectionById<ChecklistItem>(
       local.checklistItems,
       cloudState?.checklistItems,
@@ -6156,10 +6185,18 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       (l, c) => {
         const primary = localIsNewer ? l : c;
         const secondary = localIsNewer ? c : l;
-        // Union completedPeriods across different dates while letting the newer device control today's toggle
+        // Union historical completedPeriods while letting the newer device control the active day/week/month toggle
+        const secondaryFiltered = (secondary.completedPeriods || []).filter(p => {
+          if (primary.recurrence === 'daily') return p !== realToday;
+          if (primary.recurrence === 'weekly') {
+            return p !== currentWeekKeyForMerge && p !== todayWeekKeyForMerge;
+          }
+          if (primary.recurrence === 'monthly') return p !== currentMonthKeyForMerge;
+          return p !== realToday;
+        });
         const periodSet = new Set<string>([
           ...(primary.completedPeriods || []),
-          ...(secondary.completedPeriods || []).filter(p => p !== realToday)
+          ...secondaryFiltered
         ]);
         const mergedTotal =
           primary.recurrence === 'tally'
@@ -6179,8 +6216,6 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     );
 
-    const currentWeekKeyForMerge = selectedWeekIdRef.current;
-    const currentMonthKeyForMerge = realToday.slice(0, 7);
     const mergedAllowanceItems = mergeCollectionById<AllowanceItem>(
       local.allowanceItems,
       cloudState?.allowanceItems,
