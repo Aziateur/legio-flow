@@ -345,8 +345,9 @@ export const LowEnergyDayView: React.FC<{ selectedDate: string }> = ({ selectedD
                   <button
                     type="button"
                     onClick={() => handleRemoveEssential(item.id)}
-                    className="p-1 text-slate-600 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
-                    title="Remove"
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                    title="Remove from today's plan"
+                    aria-label="Remove from today's plan"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

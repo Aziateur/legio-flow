@@ -445,7 +445,8 @@ export const ModularCard: React.FC<ModularCardProps> = ({ field, value, onChange
 
         const handleRemoveItem = (index: number) => {
           const removed = displayRows[index];
-          const next = displayRows.filter((_, i) => i !== index);
+          const remaining = displayRows.filter((_, i) => i !== index);
+          const next = padPriorityRows(remaining, 3);
           localPriorityRowsRef.current = next;
           setLocalPriorityRows(next);
           if (removed && removed.text.trim().length > 0) {
@@ -573,13 +574,14 @@ export const ModularCard: React.FC<ModularCardProps> = ({ field, value, onChange
                   </button>
                 )}
 
-                {/* Remove button if more than 3 */}
-                {displayRows.length > 3 && (
+                {/* Remove button on any filled item (or extra empty slot beyond 3) */}
+                {(row.text.trim().length > 0 || displayRows.length > 3) && (
                   <button
                     type="button"
                     onClick={() => handleRemoveItem(idx)}
-                    className="p-1.5 text-slate-600 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity"
-                    title="Remove item"
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                    title={row.text.trim().length > 0 ? "Remove from today's plan" : 'Remove empty slot'}
+                    aria-label={row.text.trim().length > 0 ? "Remove from today's plan" : 'Remove empty slot'}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

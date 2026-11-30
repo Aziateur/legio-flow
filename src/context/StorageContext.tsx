@@ -5344,7 +5344,29 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         mergedDailyEntries[date] = normalizeDailyEntryFields(date, lRaw);
         if (hasDailyContent(mergedDailyEntries[date])) needsCloudPush = true;
       } else if (cRaw && !lRaw) {
-        mergedDailyEntries[date] = normalizeDailyEntryFields(date, cRaw);
+        const normC = normalizeDailyEntryFields(date, cRaw);
+        const cTime = Date.parse(normC.updatedAt || '') || 0;
+        const filteredPrios = (normC.priorityItems || []).filter(item => {
+          const delMs = Date.parse(mergedDeletedIds[item.id] || '') || 0;
+          return !(delMs > 0 && delMs >= cTime);
+        });
+        const filteredRest = (normC.restBlocks || []).filter(rb => {
+          const delMs = Date.parse(mergedDeletedIds[rb.id] || '') || 0;
+          return !(delMs > 0 && delMs >= cTime);
+        });
+        const priosChanged = filteredPrios.length !== (normC.priorityItems || []).length;
+        const restChanged = filteredRest.length !== (normC.restBlocks || []).length;
+        if (priosChanged || restChanged) {
+          needsCloudPush = true;
+          mergedDailyEntries[date] = normalizeDailyEntryFields(date, {
+            ...normC,
+            priorityItems: filteredPrios,
+            planNotes: formatPriorityItemsToPlanNotes(filteredPrios),
+            restBlocks: filteredRest.length > 0 ? filteredRest : undefined
+          });
+        } else {
+          mergedDailyEntries[date] = normC;
+        }
       } else if (lRaw && cRaw) {
         const l = normalizeDailyEntryFields(date, lRaw);
         const c = normalizeDailyEntryFields(date, cRaw);
@@ -5376,7 +5398,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
 
         // Deep-merge priorities by ID (respecting deletedIds) + preserve non-empty review/notes/score + union GWS IDs
-        const primaryItems = chosen.priorityItems || [];
+        const chosenTime = Date.parse(chosen.updatedAt || '') || 0;
+        const otherTime = Date.parse(other.updatedAt || '') || 0;
+        const primaryItems = (chosen.priorityItems || []).filter(item => {
+          const delMs = Date.parse(mergedDeletedIds[item.id] || '') || 0;
+          return !(delMs > 0 && delMs >= chosenTime);
+        });
         const secondaryItems = other.priorityItems || [];
         const mergedPrios: DailyPriorityItem[] = primaryItems.map(pItem => {
           const sMatch = secondaryItems.find(si => si.id === pItem.id);
@@ -5398,8 +5425,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const prioTexts = new Set(primaryItems.map(i => i.text.trim().toLowerCase()));
         secondaryItems.forEach(item => {
           const delMs = Date.parse(mergedDeletedIds[item.id] || '') || 0;
-          const otherT = Date.parse(other.updatedAt || '') || 0;
-          if (delMs > 0 && delMs >= otherT) return;
+          if (delMs > 0 && delMs >= otherTime) return;
           if (!prioIds.has(item.id) && !prioTexts.has(item.text.trim().toLowerCase())) {
             mergedPrios.push(item);
             prioIds.add(item.id);
@@ -5413,14 +5439,16 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? { ...(other.priorityAudits || {}), ...(chosen.priorityAudits || {}) }
             : undefined;
 
-        const primaryRest = chosen.restBlocks || [];
+        const primaryRest = (chosen.restBlocks || []).filter(rb => {
+          const delMs = Date.parse(mergedDeletedIds[rb.id] || '') || 0;
+          return !(delMs > 0 && delMs >= chosenTime);
+        });
         const secondaryRest = other.restBlocks || [];
         const mergedRestBlocks = [...primaryRest];
         const restIds = new Set(primaryRest.map(r => r.id));
         secondaryRest.forEach(rb => {
           const delMs = Date.parse(mergedDeletedIds[rb.id] || '') || 0;
-          const otherT = Date.parse(other.updatedAt || '') || 0;
-          if (delMs > 0 && delMs >= otherT) return;
+          if (delMs > 0 && delMs >= otherTime) return;
           if (!restIds.has(rb.id)) {
             mergedRestBlocks.push(rb);
             restIds.add(rb.id);
@@ -5479,12 +5507,13 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           reviewNotes: mergedReviewNotes,
           problemsEncountered: mergedProblems,
           executionScore: mergedScore,
+          updatedAt: lTime >= cTime ? l.updatedAt || chosen.updatedAt : chosen.updatedAt,
           ...(mergedDaySpirit?.trim() ? { daySpirit: mergedDaySpirit } : {}),
           ...(mergedEnergyCheck ? { energyCheck: mergedEnergyCheck } : {}),
           ...(mergedAlignmentVerdict ? { alignmentVerdict: mergedAlignmentVerdict } : {}),
           ...(mergedAlignmentNote?.trim() ? { alignmentNote: mergedAlignmentNote } : {}),
           ...(mergedPriorityAudits ? { priorityAudits: mergedPriorityAudits } : {}),
-          ...(mergedRestBlocks.length > 0 ? { restBlocks: mergedRestBlocks } : {})
+          restBlocks: mergedRestBlocks.length > 0 ? mergedRestBlocks : undefined
         });
       }
     });
