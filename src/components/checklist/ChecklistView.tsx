@@ -272,9 +272,11 @@ export const ChecklistView: React.FC = () => {
 
   const caps = getLevelCapabilities(systemLevel);
   const [viewFilter, setViewFilter] = useState<ViewFilter>('all');
+  const onHoldCount = checklistItems.filter((i) => i.recurrence === 'on_hold').length;
   const effectiveViewFilter: ViewFilter =
     (!caps.repsBoard && viewFilter === 'tally') ||
-    (!caps.allowances && viewFilter === 'allowances')
+    (!caps.allowances && viewFilter === 'allowances') ||
+    (onHoldCount === 0 && viewFilter === 'on_hold')
       ? 'all'
       : viewFilter;
   const [drafts, setDrafts] = useState<Record<ChecklistRecurrence, string>>({
@@ -411,6 +413,7 @@ export const ChecklistView: React.FC = () => {
   };
 
   const isItemDone = (item: ChecklistItem): boolean => {
+    if (item.recurrence === 'on_hold') return false;
     if (item.recurrence === 'none') return item.completed;
     if (item.recurrence === 'tally') return getTallyCountForSelectedDate(item) > 0;
     const key = getPeriodKey(item.recurrence, selectedDate, selectedWeekId);

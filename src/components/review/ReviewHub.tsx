@@ -4280,17 +4280,8 @@ export const ReviewHub: React.FC = () => {
                 .sort((a, b) => a.weekNumber - b.weekNumber);
 
               const weekTrajRows = monthWeeksAll.map((w, idx) => {
-                const wDays = Object.values(dailyEntries).filter(
-                  d =>
-                    d.date >= w.startDate &&
-                    d.date <= w.endDate &&
-                    (d.executionScore > 0 ||
-                      (d.planNotes && d.planNotes.trim().length > 0) ||
-                      (d.problemsEncountered && d.problemsEncountered.trim().length > 0) ||
-                      (d.reviewNotes && d.reviewNotes.trim().length > 0) ||
-                      d.automaticTasksCompleted ||
-                      hasDailyEnergyData(d))
-                );
+                // Scope week days & GWS to the selected month so weekly columns sum coherently into Month Total / Avg
+                const wDays = mData.days.filter(d => d.date >= w.startDate && d.date <= w.endDate);
                 const wScoredDays = wDays.filter(d => d.executionScore > 0);
                 const wAvgDaily =
                   wScoredDays.length > 0
@@ -4299,7 +4290,7 @@ export const ReviewHub: React.FC = () => {
                       ).toFixed(1)
                     : null;
                 const wHabits = computeLiveHabitStatsForDays(wDays);
-                const wGws = gwsSessions.filter(s => s.date >= w.startDate && s.date <= w.endDate);
+                const wGws = mData.gws.filter(s => s.date >= w.startDate && s.date <= w.endDate);
                 const wGwsHours = (wGws.reduce((acc, s) => acc + (s.actualMinutes || 0), 0) / 60).toFixed(1);
                 const wAchieved = Math.round(computeWeeklyAchievedScore(w.tasks) * 10) / 10;
                 const wPossible = w.totalPossibleScore || 10;
@@ -4458,7 +4449,10 @@ export const ReviewHub: React.FC = () => {
                               </td>
                             ))}
                             <td className="py-2.5 px-4 text-blue-300 font-bold bg-slate-900/60">
-                              {mData.days.length > 0 ? `${mData.avgDailyScore}/10 (${mData.days.length}d)` : '—'}
+                              {(() => {
+                                const scoredCount = mData.days.filter(d => d.executionScore > 0).length;
+                                return scoredCount > 0 ? `${mData.avgDailyScore}/10 (${scoredCount}d)` : '—';
+                              })()}
                             </td>
                           </tr>
                           <tr>

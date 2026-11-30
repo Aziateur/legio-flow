@@ -4610,7 +4610,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const nextDayItems = dayItems.map(pItem => {
         if (!pItem.checklistItemId || pItem.pushedToDate) return pItem;
         const chk = items.find(i => i.id === pItem.checklistItemId);
-        if (!chk || chk.recurrence === 'tally') return pItem;
+        if (!chk || chk.recurrence === 'tally' || chk.recurrence === 'on_hold') return pItem;
         const isDoneNow =
           chk.recurrence === 'none'
             ? chk.completed
@@ -5501,9 +5501,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
               }
             : undefined;
 
-        const mergedDaySpirit = chosen.daySpirit?.trim()
-          ? chosen.daySpirit
-          : other.daySpirit;
+        const mergedDaySpirit =
+          chosen.daySpirit !== undefined ? chosen.daySpirit : other.daySpirit;
         const mergedAlignmentVerdict = chosen.alignmentVerdict || other.alignmentVerdict;
         const mergedAlignmentNote = chosen.alignmentNote?.trim()
           ? chosen.alignmentNote
@@ -5532,7 +5531,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           problemsEncountered: mergedProblems,
           executionScore: mergedScore,
           updatedAt: lTime >= cTime ? l.updatedAt || chosen.updatedAt : chosen.updatedAt,
-          ...(mergedDaySpirit?.trim() ? { daySpirit: mergedDaySpirit } : {}),
+          daySpirit: mergedDaySpirit?.trim() ? mergedDaySpirit : undefined,
           ...(mergedEnergyCheck ? { energyCheck: mergedEnergyCheck } : {}),
           ...(mergedAlignmentVerdict ? { alignmentVerdict: mergedAlignmentVerdict } : {}),
           ...(mergedAlignmentNote?.trim() ? { alignmentNote: mergedAlignmentNote } : {}),
