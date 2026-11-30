@@ -31,6 +31,8 @@ import {
   Hash,
   ListChecks,
   Minus,
+  PauseCircle,
+  Play,
   Plus,
   Repeat,
   Timer,
@@ -38,7 +40,7 @@ import {
   Wrench
 } from 'lucide-react';
 
-type ViewFilter = 'all' | 'recurring' | 'none' | 'tally' | 'allowances';
+type ViewFilter = 'all' | 'recurring' | 'none' | 'tally' | 'allowances' | 'on_hold';
 type StreakUnit = 'd' | 'w' | 'm' | '';
 
 interface SectionConfig {
@@ -146,7 +148,7 @@ function computeConsistency(
       ? 'm'
       : '';
 
-  if (item.recurrence === 'none' || item.recurrence === 'tally') {
+  if (item.recurrence === 'none' || item.recurrence === 'tally' || item.recurrence === 'on_hold') {
     return { pct: 0, done: 0, windowSize: 0, unit: '', completedCurrent: item.completed };
   }
 
@@ -279,7 +281,8 @@ export const ChecklistView: React.FC = () => {
     weekly: '',
     monthly: '',
     tally: '',
-    none: ''
+    none: '',
+    on_hold: ''
   });
   const [draftWeeklyDay, setDraftWeeklyDay] = useState<string>('');
   const [draftMonthlyDay, setDraftMonthlyDay] = useState<string>('');
@@ -566,27 +569,34 @@ export const ChecklistView: React.FC = () => {
   };
 
   const handleChangeRecurrence = (itemId: string, recurrence: ChecklistRecurrence) => {
-    const updated = checklistItems.map((item) =>
-      item.id === itemId
-        ? {
-            ...item,
-            recurrence,
-            categoryId:
-              recurrence === 'none'
-                ? 'cat_oneoff'
-                : recurrence === 'tally'
-                ? 'cat_tally'
-                : 'cat_recurring',
-            ...(recurrence === 'tally'
-              ? {
-                  totalCount: Math.max(item.totalCount || 0, (item.completedPeriods || []).length),
-                  ...(item.volumePerRep ? {} : parseVolumeFromTitle(item.text))
-                }
-              : {}),
-            ...(recurrence === 'daily' && item.recurrence !== 'daily' ? { createdAt: todayDate } : {})
-          }
-        : item
-    );
+    const updated = checklistItems.map((item) => {
+      if (item.id !== itemId) return item;
+      const isPausing = recurrence === 'on_hold';
+      const prevRec: Exclude<ChecklistRecurrence, 'on_hold'> =
+        item.recurrence !== 'on_hold'
+          ? item.recurrence
+          : item.previousRecurrence || 'daily';
+      return {
+        ...item,
+        recurrence,
+        ...(isPausing
+          ? { previousRecurrence: prevRec, pausedAt: todayDate }
+          : { previousRecurrence: undefined, pausedAt: undefined }),
+        categoryId:
+          recurrence === 'none'
+            ? 'cat_oneoff'
+            : recurrence === 'tally'
+            ? 'cat_tally'
+            : 'cat_recurring',
+        ...(recurrence === 'tally'
+          ? {
+              totalCount: Math.max(item.totalCount || 0, (item.completedPeriods || []).length),
+              ...(item.volumePerRep ? {} : parseVolumeFromTitle(item.text))
+            }
+          : {}),
+        ...(recurrence === 'daily' && item.recurrence !== 'daily' ? { createdAt: todayDate } : {})
+      };
+    });
     saveChecklistItems(updated);
     syncDailyAutomaticHabits(updated);
   };
@@ -630,7 +640,7 @@ export const ChecklistView: React.FC = () => {
   const avgConsistencyPct = useMemo(() => {
     const scores: number[] = [];
     for (const item of checklistItems) {
-      if (item.recurrence === 'none' || item.recurrence === 'tally') continue;
+      if (item.recurrence === 'none' || item.recurrence === 'tally' || item.recurrence === 'on_hold') continue;
       const c = consistencyById.get(item.id);
       if (c && c.windowSize > 0) scores.push(c.pct);
     }
@@ -638,7 +648,10 @@ export const ChecklistView: React.FC = () => {
     return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
   }, [checklistItems, consistencyById]);
 
-  const standardChecklistItems = checklistItems.filter((i) => i.recurrence !== 'tally');
+  const onHoldItems = checklistItems.filter((i) => i.recurrence === 'on_hold');
+  const standardChecklistItems = checklistItems.filter(
+    (i) => i.recurrence !== 'tally' && i.recurrence !== 'on_hold'
+  );
   const tallyItems = checklistItems.filter((i) => i.recurrence === 'tally');
   const recurringItems = checklistItems.filter(
     (i) => i.recurrence === 'daily' || i.recurrence === 'weekly' || i.recurrence === 'monthly'
@@ -998,6 +1011,7 @@ export const ChecklistView: React.FC = () => {
                     <option value="monthly">Monthly</option>
                     {caps.repsBoard && <option value="tally">Reps Board</option>}
                     <option value="none">One-Off</option>
+                    <option value="on_hold">On Hold</option>
                   </select>
 
                   <button
@@ -1164,7 +1178,10 @@ export const ChecklistView: React.FC = () => {
                 { id: 'recurring', label: 'Recurring' },
                 { id: 'none', label: 'One-Off' },
                 ...(caps.repsBoard ? [{ id: 'tally' as const, label: 'Reps Board' }] : []),
-                ...(caps.allowances ? [{ id: 'allowances' as const, label: 'Allowances' }] : [])
+                ...(caps.allowances ? [{ id: 'allowances' as const, label: 'Allowances' }] : []),
+                ...(onHoldItems.length > 0
+                  ? [{ id: 'on_hold' as const, label: `On Hold (${onHoldItems.length})` }]
+                  : [])
               ] as { id: ViewFilter; label: string }[]
             ).map((tab) => (
               <button
@@ -1219,6 +1236,81 @@ export const ChecklistView: React.FC = () => {
             </h2>
           </div>
           {renderSectionCard(oneOffSection)}
+        </section>
+      )}
+
+      {/* 2b. On Hold Section (Paused habits / checklist items — excluded from active consistency until resumed) */}
+      {onHoldItems.length > 0 && (effectiveViewFilter === 'all' || effectiveViewFilter === 'on_hold') && (
+        <section className="space-y-3">
+          <div className="flex items-center gap-2 px-1">
+            <PauseCircle className="h-4 w-4 text-slate-400" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              On Hold ({onHoldItems.length}) • Paused (Excluded from Daily/Monthly Consistency)
+            </h2>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
+            {onHoldItems.map((item) => {
+              const prevLabel =
+                item.previousRecurrence === 'daily'
+                  ? 'Daily'
+                  : item.previousRecurrence === 'weekly'
+                  ? 'Weekly'
+                  : item.previousRecurrence === 'monthly'
+                  ? 'Monthly'
+                  : item.previousRecurrence === 'tally'
+                  ? 'Reps Board'
+                  : item.previousRecurrence === 'none'
+                  ? 'One-Off'
+                  : 'Daily';
+              const resumeTarget: Exclude<ChecklistRecurrence, 'on_hold'> =
+                item.previousRecurrence || 'daily';
+
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800/80 bg-slate-950/70 px-3 py-2"
+                >
+                  <PauseCircle className="h-4 w-4 shrink-0 text-slate-500" />
+                  <span className="min-w-0 flex-1 text-sm text-slate-300">{item.text}</span>
+                  <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                    Was {prevLabel}
+                    {item.pausedAt ? ` · paused ${item.pausedAt.slice(5)}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleChangeRecurrence(item.id, resumeTarget)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 text-[11px] font-bold text-emerald-300 transition-colors"
+                    title={`Resume as ${prevLabel}`}
+                  >
+                    <Play className="h-3 w-3" />
+                    <span>Resume</span>
+                  </button>
+                  <select
+                    value={item.recurrence}
+                    onChange={(e) => handleChangeRecurrence(item.id, e.target.value as ChecklistRecurrence)}
+                    aria-label="Task recurrence"
+                    className="shrink-0 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-400 outline-none hover:border-slate-700 hover:text-slate-200"
+                  >
+                    <option value="on_hold">On Hold</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                    {caps.repsBoard && <option value="tally">Reps Board</option>}
+                    <option value="none">One-Off</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteItem(item.id)}
+                    className="p-1 text-slate-500 hover:text-rose-400 transition-colors shrink-0"
+                    title="Delete task"
+                    aria-label="Delete task"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
 
@@ -1617,6 +1709,7 @@ export const ChecklistView: React.FC = () => {
                               <option value="weekly">Weekly</option>
                               <option value="monthly">Monthly</option>
                               <option value="none">One-Off</option>
+                              <option value="on_hold">On Hold</option>
                             </select>
                           </div>
 

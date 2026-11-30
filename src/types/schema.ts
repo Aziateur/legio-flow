@@ -343,7 +343,7 @@ export interface ReviewEntry {
   updatedAt?: string;
 }
 
-export type ChecklistRecurrence = 'daily' | 'weekly' | 'monthly' | 'tally' | 'none';
+export type ChecklistRecurrence = 'daily' | 'weekly' | 'monthly' | 'tally' | 'none' | 'on_hold';
 
 export interface ChecklistCategory {
   id: string;
@@ -355,6 +355,8 @@ export interface ChecklistItem {
   categoryId: string;
   text: string;
   recurrence: ChecklistRecurrence;
+  previousRecurrence?: Exclude<ChecklistRecurrence, 'on_hold'>; // Remembered when paused to 'on_hold' so Resume restores it
+  pausedAt?: string; // YYYY-MM-DD when moved to 'on_hold'
   completed: boolean; // Used when recurrence === 'none'
   completedPeriods?: string[]; // Stores 'YYYY-MM-DD' for daily/tally logs, 'week_N' for weekly, 'YYYY-MM' for monthly
   totalCount?: number; // Used when recurrence === 'tally' (cumulative total done — never resets, excluded from weekly matrix)
