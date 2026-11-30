@@ -35,6 +35,7 @@ import {
   Play,
   Plus,
   Repeat,
+  Target,
   Timer,
   Trash2,
   Wrench
@@ -321,6 +322,25 @@ export const ChecklistView: React.FC = () => {
     return todayPriorities.some(
       (p) => p.checklistItemId === item.id || (!!norm && p.text.trim().toLowerCase() === norm)
     );
+  };
+
+  const handleToggleDailyPriority = (priorityId: string) => {
+    const existingItems = getPriorityItemsForEntry(currentDayEntry);
+    const updatedItems = existingItems.map((item) => {
+      if (item.id !== priorityId) return item;
+      const nextDone = !item.completed;
+      return {
+        ...item,
+        completed: nextDone,
+        ...(nextDone ? { pushedToDate: undefined } : {})
+      };
+    });
+    saveDailyEntry(selectedDate, {
+      planNotes: formatPriorityItemsToPlanNotes(updatedItems),
+      priorityItems: updatedItems,
+      mainTasksCompleted: updatedItems.filter((i) => i.completed).length,
+      mainTasksTotal: Math.max(systemLevel === 0 ? 1 : 3, updatedItems.length)
+    });
   };
 
   const handlePullToDailyPlan = (item: ChecklistItem) => {
@@ -1210,6 +1230,116 @@ export const ChecklistView: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* 0. Today's Daily Tasks (Day Mission & Priorities — quick check-off synced with Daily & Weekly Plan) */}
+      {effectiveViewFilter === 'all' && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-2">
+              <Target className="h-4 w-4 text-amber-400" />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Daily Tasks • {selectedDate}
+              </h2>
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold font-mono text-amber-300">
+                {todayPriorities.filter((p) => p.completed).length}/{todayPriorities.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPlanningSubTab('daily');
+                setActiveTab('planning');
+              }}
+              className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors"
+            >
+              Open Daily Plan →
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/25 bg-slate-900/75 p-4 shadow-sm">
+            {todayPriorities.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-800 px-3 py-3 text-xs text-slate-500">
+                <span>No daily tasks planned for {selectedDate} yet.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlanningSubTab('daily');
+                    setActiveTab('planning');
+                  }}
+                  className="font-semibold text-amber-400 hover:text-amber-300"
+                >
+                  Plan Today →
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {todayPriorities.map((prio, idx) => {
+                  const isMainLever = idx === 0;
+                  return (
+                    <div
+                      key={prio.id}
+                      className={`flex flex-wrap items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors ${
+                        prio.completed
+                          ? 'border-emerald-500/25 bg-slate-950/40'
+                          : isMainLever
+                          ? 'border-amber-500/35 bg-slate-950/85 hover:border-amber-500/55'
+                          : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDailyPriority(prio.id)}
+                        aria-label={prio.completed ? 'Mark incomplete' : 'Mark complete'}
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-extrabold transition-all ${
+                          prio.completed
+                            ? 'bg-emerald-500 text-slate-950'
+                            : isMainLever
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'border border-amber-500/30 bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
+                        }`}
+                      >
+                        {prio.completed ? <CheckCircle2 className="h-3.5 w-3.5" /> : idx + 1}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDailyPriority(prio.id)}
+                        className={`min-w-0 flex-1 text-left text-sm transition-colors ${
+                          prio.completed
+                            ? 'line-through text-slate-500'
+                            : isMainLever
+                            ? 'font-semibold text-slate-100'
+                            : 'text-slate-200'
+                        }`}
+                      >
+                        {prio.text}
+                      </button>
+
+                      {prio.pushedToDate && !prio.completed && (
+                        <span className="shrink-0 rounded-md border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                          Not Done · → {prio.pushedToDate.slice(5)}
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDailyPriority(prio.id)}
+                        className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                          prio.completed
+                            ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                        }`}
+                      >
+                        {prio.completed ? 'Done ✓' : 'Mark Done'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* 1. Recurring Sections (Daily / Weekly / Monthly with Rolling Consistency %) */}
       {(effectiveViewFilter === 'all' || effectiveViewFilter === 'recurring') && (
