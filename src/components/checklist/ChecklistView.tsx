@@ -132,7 +132,8 @@ function computeConsistency(
   item: ChecklistItem,
   selectedDate: string,
   selectedWeekId: string,
-  trackingStartFloor: string
+  trackingStartFloor: string,
+  weeklyPlans: Record<string, { id: string; startDate: string; endDate: string }>
 ): { pct: number; done: number; windowSize: number; unit: StreakUnit; completedCurrent: boolean } {
   const unit: StreakUnit =
     item.recurrence === 'daily'
@@ -147,85 +148,63 @@ function computeConsistency(
     return { pct: 0, done: 0, windowSize: 0, unit: '', completedCurrent: item.completed };
   }
 
-  const maxWindow = item.recurrence === 'daily' ? 14 : 6;
   const periods = new Set(item.completedPeriods || []);
   const currentKey = getPeriodKey(item.recurrence, selectedDate, selectedWeekId);
   const completedCurrent = periods.has(currentKey);
+  const monthKey = selectedDate.slice(0, 7);
+  const monthStart = `${monthKey}-01`;
 
-  // Build rolling window of recent period keys ending at currentKey
-  const windowKeys: string[] = [];
-  let cursor: string | null = currentKey;
-  for (let i = 0; i < maxWindow && cursor; i++) {
-    windowKeys.push(cursor);
-    cursor = stepPeriodKey(item.recurrence, cursor, -1);
-  }
+  const createdDate =
+    item.createdAt && /^\d{4}-\d{2}-\d{2}/.test(item.createdAt) ? item.createdAt.slice(0, 10) : '';
 
-  // Bound denominator by item's history/creation OR workspace start so pre-app days are NEVER counted as missed
-  let effectiveWindow = windowKeys.length;
+  let scopedKeys: string[] = [];
+
   if (item.recurrence === 'daily') {
-    const createdDate =
-      item.createdAt && /^\d{4}-\d{2}-\d{2}/.test(item.createdAt) ? item.createdAt.slice(0, 10) : '';
-    const earliestCompleted = Array.from(periods)
-      .filter(p => /^\d{4}-\d{2}-\d{2}$/.test(p) && p <= selectedDate)
+    const earliestCompletedInMonth = Array.from(periods)
+      .filter(p => /^\d{4}-\d{2}-\d{2}$/.test(p) && p >= monthStart && p <= selectedDate)
       .sort()[0];
-    const startBound =
-      createdDate && earliestCompleted
-        ? createdDate < earliestCompleted
+    const itemStart =
+      createdDate && earliestCompletedInMonth
+        ? createdDate < earliestCompletedInMonth
           ? createdDate
-          : earliestCompleted
-        : earliestCompleted || createdDate || trackingStartFloor;
-    if (startBound && startBound <= selectedDate) {
-      const idx = windowKeys.findIndex(k => k <= startBound);
-      if (idx >= 0) {
-        effectiveWindow = Math.max(1, idx + 1);
-      }
+          : earliestCompletedInMonth
+        : earliestCompletedInMonth || createdDate || trackingStartFloor;
+    const effectiveStart = itemStart && itemStart > monthStart ? itemStart : monthStart;
+
+    let cursor = effectiveStart <= selectedDate ? effectiveStart : selectedDate;
+    let guard = 0;
+    while (cursor <= selectedDate && guard < 35) {
+      scopedKeys.push(cursor);
+      const next = shiftDateStr(cursor, 1);
+      if (next === cursor) break;
+      cursor = next;
+      guard++;
     }
   } else if (item.recurrence === 'weekly') {
-    const earliestWeekNum = Array.from(periods)
-      .map(p => {
-        const m = /^week_(\d+)$/.exec(p);
-        return m ? parseInt(m[1], 10) : null;
-      })
-      .filter((n): n is number => n !== null)
-      .sort((a, b) => a - b)[0];
-    const curMatch = /^week_(\d+)$/.exec(currentKey);
-    const curNum = curMatch ? parseInt(curMatch[1], 10) : 1;
-    if (earliestWeekNum !== undefined && earliestWeekNum <= curNum) {
-      effectiveWindow = Math.min(windowKeys.length, Math.max(1, curNum - earliestWeekNum + 1));
-    } else {
-      const createdDate =
-        item.createdAt && /^\d{4}-\d{2}-\d{2}/.test(item.createdAt) ? item.createdAt.slice(0, 10) : '';
-      const boundDate = createdDate || trackingStartFloor;
-      if (boundDate && boundDate <= selectedDate) {
-        const diffDays = Math.max(
-          0,
-          Math.round(
-            (new Date(`${selectedDate}T12:00:00`).getTime() -
-              new Date(`${boundDate}T12:00:00`).getTime()) /
-              86400000
-          )
-        );
-        effectiveWindow = Math.min(windowKeys.length, Math.max(1, Math.floor(diffDays / 7) + 1));
-      } else {
-        effectiveWindow = 1;
-      }
+    const itemStart = createdDate || trackingStartFloor;
+    const effectiveStart = itemStart && itemStart > monthStart ? itemStart : monthStart;
+    const epochStart = weeklyPlans['week_1']?.startDate;
+    const weekSet = new Set<string>();
+    let cursor = effectiveStart <= selectedDate ? effectiveStart : selectedDate;
+    let guard = 0;
+    while (cursor <= selectedDate && guard < 35) {
+      const matched = findBestWeeklyPlanForDate(cursor, weeklyPlans as any);
+      const wId = matched?.id || `week_${getWeekNumberForDate(cursor, epochStart)}`;
+      weekSet.add(wId);
+      const next = shiftDateStr(cursor, 1);
+      if (next === cursor) break;
+      cursor = next;
+      guard++;
     }
+    weekSet.add(selectedWeekId);
+    scopedKeys = Array.from(weekSet);
   } else if (item.recurrence === 'monthly') {
-    const earliestMonth = Array.from(periods)
-      .filter(p => /^\d{4}-\d{2}$/.test(p) && p <= currentKey)
-      .sort()[0];
-    const boundMonth = earliestMonth || trackingStartFloor.slice(0, 7);
-    if (boundMonth) {
-      const idx = windowKeys.findIndex(k => k <= boundMonth);
-      if (idx >= 0) effectiveWindow = Math.max(1, idx + 1);
-    } else if (periods.size === 0) {
-      effectiveWindow = 1;
-    }
+    scopedKeys = [monthKey];
   }
 
-  const scopedKeys = windowKeys.slice(0, Math.max(1, effectiveWindow));
+  if (scopedKeys.length === 0) scopedKeys = [currentKey];
   const done = scopedKeys.filter(k => periods.has(k)).length;
-  const pct = scopedKeys.length > 0 ? Math.round((done / scopedKeys.length) * 100) : 0;
+  const pct = Math.round((done / scopedKeys.length) * 100);
 
   return { pct, done, windowSize: scopedKeys.length, unit, completedCurrent };
 }
@@ -636,10 +615,10 @@ export const ChecklistView: React.FC = () => {
   const consistencyById = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeConsistency>>();
     for (const item of checklistItems) {
-      map.set(item.id, computeConsistency(item, selectedDate, selectedWeekId, trackingStartFloor));
+      map.set(item.id, computeConsistency(item, selectedDate, selectedWeekId, trackingStartFloor, weeklyPlans));
     }
     return map;
-  }, [checklistItems, selectedDate, selectedWeekId, trackingStartFloor]);
+  }, [checklistItems, selectedDate, selectedWeekId, trackingStartFloor, weeklyPlans]);
 
   const avgConsistencyPct = useMemo(() => {
     const scores: number[] = [];
@@ -1114,10 +1093,10 @@ export const ChecklistView: React.FC = () => {
                   ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
                   : 'border-rose-500/30 bg-rose-500/15 text-rose-300'
               }`}
-              title="Average rolling consistency across your recurring habits (replaces brittle reset-to-zero streaks)"
+              title="Current month's average checklist consistency (resets on the 1st of every month). View Weekly, Monthly, Quarterly & Yearly history in the Matrix tab."
             >
               <Flame className="h-3.5 w-3.5" />
-              Consistency: {avgConsistencyPct}%
+              {monthKey} Consistency: {avgConsistencyPct}%
             </span>
             {caps.repsBoard && (
               <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/30 bg-cyan-500/15 px-2.5 py-0.5 text-xs font-semibold text-cyan-300 font-mono">
@@ -1175,7 +1154,7 @@ export const ChecklistView: React.FC = () => {
           <div className="flex items-center gap-2 px-1">
             <Repeat className="h-4 w-4 text-amber-400" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Recurring • Rolling Consistency %
+              Recurring • {monthKey} Consistency % (Resets Monthly)
             </h2>
           </div>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

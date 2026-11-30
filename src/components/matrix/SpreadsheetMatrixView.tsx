@@ -113,6 +113,7 @@ export const SpreadsheetMatrixView: React.FC = () => {
   const [viewMode, setViewMode] = useState<'detailed' | 'compact'>('detailed');
   const [scopeMode, setScopeMode] = useState<'full_year' | 'active_only'>('active_only');
   const [selectedYear, setSelectedYear] = useState<number>(currentYearNum);
+  const [consistencyTab, setConsistencyTab] = useState<'weekly' | 'monthly' | 'quarterly' | 'yearly'>('monthly');
   const currentWeekRowRef = useRef<HTMLTableRowElement | null>(null);
 
   const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -226,6 +227,132 @@ export const SpreadsheetMatrixView: React.FC = () => {
     if (score > 0) return 'text-orange-400 bg-orange-500/15 border-orange-500/30';
     return 'text-slate-500 bg-slate-900 border-slate-800';
   };
+
+  // Weekly, Monthly, Quarterly, and Yearly Checklist Consistency Rollup (persisted history even as Checklist tab resets monthly)
+  const periodConsistency = useMemo(() => {
+    const evalDayList = (days: string[]) => {
+      let done = 0;
+      let missed = 0;
+      const seen = new Set<string>();
+      days.forEach(dStr => {
+        if (seen.has(dStr)) return;
+        seen.add(dStr);
+        const st = getDailyChecklistStatusForDate(dStr, checklistItems, dailyEntries, todayDate);
+        if (st.state === 'done') done += 1;
+        else if (st.state === 'missed') missed += 1;
+      });
+      const tracked = done + missed;
+      return {
+        done,
+        missed,
+        tracked,
+        pct: tracked > 0 ? Math.round((done / tracked) * 100) : null
+      };
+    };
+
+    const listDaysInRange = (startStr: string, endStr: string): string[] => {
+      const out: string[] = [];
+      const cur = new Date(`${startStr}T12:00:00`);
+      const end = new Date(`${endStr}T12:00:00`);
+      let guard = 0;
+      while (cur <= end && guard < 400) {
+        out.push(formatLocalDate(cur));
+        cur.setDate(cur.getDate() + 1);
+        guard++;
+      }
+      return out;
+    };
+
+    const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    const weeklyRows = fullYearWeeks
+      .map(w => {
+        const stats = evalDayList(w.days);
+        return {
+          key: w.rowKey,
+          label: w.plan ? `Week ${w.plan.weekNumber}` : w.shortLabel,
+          subLabel: `${w.startDate.slice(5)} – ${w.endDate.slice(5)}`,
+          isCurrent: w.isCurrentWeek,
+          ...stats
+        };
+      })
+      .filter(r => r.tracked > 0 || r.isCurrent);
+
+    const currentMonthKey = todayDate.slice(0, 7);
+    const monthlyRows = Array.from({ length: 12 }, (_, mIdx) => {
+      const mm = String(mIdx + 1).padStart(2, '0');
+      const mKey = `${selectedYear}-${mm}`;
+      const lastDay = new Date(selectedYear, mIdx + 1, 0).getDate();
+      const days = listDaysInRange(`${mKey}-01`, `${mKey}-${String(lastDay).padStart(2, '0')}`);
+      const stats = evalDayList(days);
+      return {
+        key: mKey,
+        label: `${MONTH_NAMES[mIdx]} ${selectedYear}`,
+        subLabel: mKey,
+        isCurrent: mKey === currentMonthKey,
+        ...stats
+      };
+    }).filter(r => r.tracked > 0 || r.isCurrent);
+
+    const todayMonthNum = parseInt(todayDate.slice(5, 7), 10) || 1;
+    const currentQuarterKey = `${todayDate.slice(0, 4)}-Q${Math.ceil(todayMonthNum / 3)}`;
+    const quarterlyRows = [1, 2, 3, 4].map(q => {
+      const startMonth = (q - 1) * 3;
+      const endMonth = startMonth + 2;
+      const lastDay = new Date(selectedYear, endMonth + 1, 0).getDate();
+      const startStr = `${selectedYear}-${String(startMonth + 1).padStart(2, '0')}-01`;
+      const endStr = `${selectedYear}-${String(endMonth + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      const stats = evalDayList(listDaysInRange(startStr, endStr));
+      const qKey = `${selectedYear}-Q${q}`;
+      return {
+        key: qKey,
+        label: `Q${q} ${selectedYear}`,
+        subLabel: `${MONTH_NAMES[startMonth]} – ${MONTH_NAMES[endMonth]}`,
+        isCurrent: qKey === currentQuarterKey,
+        ...stats
+      };
+    });
+
+    const startYear = Math.min(
+      selectedYear,
+      currentYearNum,
+      parseInt(trackingStartDate.slice(0, 4), 10) || currentYearNum
+    );
+    const endYear = Math.max(selectedYear, currentYearNum);
+    const yearlyRows = [];
+    for (let y = startYear; y <= endYear; y++) {
+      const stats = evalDayList(listDaysInRange(`${y}-01-01`, `${y}-12-31`));
+      yearlyRows.push({
+        key: String(y),
+        label: `${y}`,
+        subLabel: y === currentYearNum ? 'Current Year' : 'Archive',
+        isCurrent: y === currentYearNum,
+        ...stats
+      });
+    }
+
+    const currentWeekRow =
+      weeklyRows.find(r => r.isCurrent) || weeklyRows[weeklyRows.length - 1] || null;
+    const currentMonthRow =
+      monthlyRows.find(r => r.isCurrent) || monthlyRows[monthlyRows.length - 1] || null;
+    const currentQuarterRow =
+      quarterlyRows.find(r => r.isCurrent) ||
+      [...quarterlyRows].reverse().find(r => r.tracked > 0) ||
+      quarterlyRows[0];
+    const currentYearRow =
+      yearlyRows.find(r => r.key === String(selectedYear)) || yearlyRows[yearlyRows.length - 1];
+
+    return {
+      weeklyRows,
+      monthlyRows,
+      quarterlyRows,
+      yearlyRows,
+      currentWeekRow,
+      currentMonthRow,
+      currentQuarterRow,
+      currentYearRow
+    };
+  }, [fullYearWeeks, selectedYear, currentYearNum, trackingStartDate, checklistItems, dailyEntries, todayDate]);
 
   const getDotClass = (state: DailyChecklistDayState, size: 'sm' | 'md' = 'md') => {
     const dim = size === 'sm' ? 'w-2 h-2' : 'w-2.5 h-2.5';
@@ -428,6 +555,171 @@ export const SpreadsheetMatrixView: React.FC = () => {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Weekly / Monthly / Quarterly / Yearly Consistency History Panel */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="text-[10px] font-extrabold uppercase tracking-widest text-amber-400">
+              Checklist Consistency Archive
+            </span>
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-100">
+              Weekly · Monthly · Quarterly · Yearly Consistency
+            </h3>
+            <p className="text-xs text-slate-400">
+              Your Checklist tab resets on the 1st of every month — all historical periods stay recorded here.
+            </p>
+          </div>
+
+          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 self-start sm:self-auto">
+            {(
+              [
+                { id: 'weekly', label: 'Weekly' },
+                { id: 'monthly', label: 'Monthly' },
+                { id: 'quarterly', label: 'Quarterly' },
+                { id: 'yearly', label: 'Yearly' }
+              ] as const
+            ).map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setConsistencyTab(tab.id)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                  consistencyTab === tab.id
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 4-Card Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {(
+            [
+              { title: 'Weekly', row: periodConsistency.currentWeekRow, tab: 'weekly' as const },
+              { title: 'Monthly', row: periodConsistency.currentMonthRow, tab: 'monthly' as const },
+              { title: 'Quarterly', row: periodConsistency.currentQuarterRow, tab: 'quarterly' as const },
+              { title: 'Yearly', row: periodConsistency.currentYearRow, tab: 'yearly' as const }
+            ]
+          ).map(({ title, row, tab }) => {
+            const pct = row?.pct ?? null;
+            const tone =
+              pct === null
+                ? 'text-slate-400'
+                : pct >= 80
+                ? 'text-emerald-400'
+                : pct >= 60
+                ? 'text-amber-400'
+                : 'text-rose-400';
+            return (
+              <button
+                key={title}
+                type="button"
+                onClick={() => setConsistencyTab(tab)}
+                className={`text-left rounded-2xl border p-3.5 transition-all ${
+                  consistencyTab === tab
+                    ? 'bg-slate-950 border-amber-500/40 ring-1 ring-amber-500/20'
+                    : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <span>{title}</span>
+                  <span className="font-mono text-slate-500">{row?.label || '—'}</span>
+                </div>
+                <div className={`mt-1.5 text-2xl font-extrabold font-mono ${tone}`}>
+                  {pct !== null ? `${pct}%` : '—'}
+                </div>
+                <div className="mt-0.5 text-[11px] font-mono text-slate-500">
+                  {row && row.tracked > 0 ? `${row.done}/${row.tracked}d done` : 'No tracked days yet'}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Period Breakdown Grid */}
+        {(() => {
+          const rows =
+            consistencyTab === 'weekly'
+              ? periodConsistency.weeklyRows
+              : consistencyTab === 'monthly'
+              ? periodConsistency.monthlyRows
+              : consistencyTab === 'quarterly'
+              ? periodConsistency.quarterlyRows
+              : periodConsistency.yearlyRows;
+
+          if (rows.length === 0) {
+            return (
+              <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-4 text-center text-xs text-slate-500">
+                No tracked checklist days in {selectedYear} yet.
+              </div>
+            );
+          }
+
+          return (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {rows.map(r => {
+                const barCls =
+                  r.pct === null
+                    ? 'bg-slate-700'
+                    : r.pct >= 80
+                    ? 'bg-emerald-500'
+                    : r.pct >= 60
+                    ? 'bg-amber-500'
+                    : 'bg-rose-500';
+                const badgeCls =
+                  r.pct === null
+                    ? 'text-slate-400'
+                    : r.pct >= 80
+                    ? 'text-emerald-400'
+                    : r.pct >= 60
+                    ? 'text-amber-400'
+                    : 'text-rose-400';
+                return (
+                  <div
+                    key={r.key}
+                    className={`rounded-xl border p-3 space-y-1.5 ${
+                      r.isCurrent
+                        ? 'bg-amber-500/5 border-amber-500/35'
+                        : 'bg-slate-950/70 border-slate-800/80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-slate-200">{r.label}</span>
+                        {r.isCurrent && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-extrabold uppercase">
+                            Current
+                          </span>
+                        )}
+                        <div className="text-[10px] font-mono text-slate-500">{r.subLabel}</div>
+                      </div>
+                      <div className="text-right font-mono">
+                        <div className={`text-sm font-extrabold ${badgeCls}`}>
+                          {r.pct !== null ? `${r.pct}%` : '—'}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {r.tracked > 0 ? `${r.done}/${r.tracked}d` : '0d'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${barCls}`}
+                        style={{ width: `${r.pct ?? 0}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Compact Year Map View (All 52–53 Weeks Scannable on One Screen) */}
