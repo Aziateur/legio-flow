@@ -24,6 +24,8 @@ import {
   BarChart3,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Flame,
   Hash,
@@ -256,6 +258,7 @@ export const ChecklistView: React.FC = () => {
     selectedDate,
     setSelectedDate,
     selectedWeekId,
+    setSelectedWeekId,
     weeklyPlans,
     getEntryForDate,
     saveDailyEntry,
@@ -302,6 +305,10 @@ export const ChecklistView: React.FC = () => {
     `week_${getWeekNumberForDate(todayDate, weeklyPlans['week_1']?.startDate)}`;
   const todayWeekLabel = todayWeekId.replace('week_', 'Week ');
   const isViewingDifferentPeriod = selectedDate !== todayDate || selectedWeekId !== todayWeekId;
+  const prevWeekId = shiftWeekId(selectedWeekId, -1);
+  const nextWeekId = shiftWeekId(selectedWeekId, 1);
+  const canGoPrevWeek = Boolean(prevWeekId && weeklyPlans[prevWeekId]);
+  const canGoNextWeek = Boolean(nextWeekId && (weeklyPlans[nextWeekId] || nextWeekId === todayWeekId));
 
   const currentDayEntry = getEntryForDate(selectedDate);
   const todayPriorities = getPriorityItemsForEntry(currentDayEntry);
@@ -746,6 +753,45 @@ export const ChecklistView: React.FC = () => {
                 : section.subtitle}
             </p>
           </div>
+
+          {section.recurrence === 'weekly' && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={!canGoPrevWeek}
+                onClick={() => prevWeekId && setSelectedWeekId(prevWeekId)}
+                className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-amber-300 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                title={
+                  prevWeekId
+                    ? `Go to ${prevWeekId.replace('week_', 'Week ')} (e.g. to finish last week's review)`
+                    : 'No previous week'
+                }
+                aria-label="Previous week"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              {selectedWeekId !== todayWeekId && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayDate)}
+                  className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-[10px] font-bold text-amber-300 transition-colors"
+                  title={`Jump back to ${todayWeekLabel}`}
+                >
+                  Today
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!canGoNextWeek}
+                onClick={() => nextWeekId && setSelectedWeekId(nextWeekId)}
+                className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-amber-300 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                title={nextWeekId ? `Go to ${nextWeekId.replace('week_', 'Week ')}` : 'Already on latest week'}
+                aria-label="Next week"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex-1 space-y-1.5">

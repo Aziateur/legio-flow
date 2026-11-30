@@ -76,6 +76,8 @@ import {
   Timer, 
   Target, 
   TrendingUp, 
+  TrendingDown,
+  Minus,
   Calendar as CalendarIcon, 
   CheckCircle2,
   Circle, 
@@ -4270,6 +4272,245 @@ export const ReviewHub: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Week-by-Week Trajectory Table (W1 → W2 → W3 → W4/W5) */}
+            {(() => {
+              const monthWeeksAll = Object.values(weeklyPlans)
+                .filter(w => w.startDate >= mData.info.startDate && w.startDate <= mData.info.endDate)
+                .sort((a, b) => a.weekNumber - b.weekNumber);
+
+              const weekTrajRows = monthWeeksAll.map((w, idx) => {
+                const wDays = Object.values(dailyEntries).filter(
+                  d =>
+                    d.date >= w.startDate &&
+                    d.date <= w.endDate &&
+                    (d.executionScore > 0 ||
+                      (d.planNotes && d.planNotes.trim().length > 0) ||
+                      (d.problemsEncountered && d.problemsEncountered.trim().length > 0) ||
+                      (d.reviewNotes && d.reviewNotes.trim().length > 0) ||
+                      d.automaticTasksCompleted ||
+                      hasDailyEnergyData(d))
+                );
+                const wScoredDays = wDays.filter(d => d.executionScore > 0);
+                const wAvgDaily =
+                  wScoredDays.length > 0
+                    ? (
+                        wScoredDays.reduce((acc, d) => acc + d.executionScore, 0) / wScoredDays.length
+                      ).toFixed(1)
+                    : null;
+                const wHabits = computeLiveHabitStatsForDays(wDays);
+                const wGws = gwsSessions.filter(s => s.date >= w.startDate && s.date <= w.endDate);
+                const wGwsHours = (wGws.reduce((acc, s) => acc + (s.actualMinutes || 0), 0) / 60).toFixed(1);
+                const wAchieved = Math.round(computeWeeklyAchievedScore(w.tasks) * 10) / 10;
+                const wPossible = w.totalPossibleScore || 10;
+                const wGoalsDone = w.tasks.filter(t => t.completed).length;
+                const wGoalsTotal = w.tasks.length;
+                const wTasksDone = wDays.reduce((acc, d) => acc + (d.mainTasksCompleted || 0), 0);
+                const wTasksTotal = wDays.reduce((acc, d) => acc + (d.mainTasksTotal || 0), 0);
+
+                return {
+                  week: w,
+                  shortSlot: `W${idx + 1}`,
+                  daysCount: wDays.length,
+                  scoredDaysCount: wScoredDays.length,
+                  avgDaily: wAvgDaily,
+                  habitRatePct: wHabits.habitRatePct,
+                  gwsCount: wGws.length,
+                  gwsHours: wGwsHours,
+                  achieved: wAchieved,
+                  possible: wPossible,
+                  goalsDone: wGoalsDone,
+                  goalsTotal: wGoalsTotal,
+                  tasksDone: wTasksDone,
+                  tasksTotal: wTasksTotal
+                };
+              });
+
+              const weeklyPointSeries = weekTrajRows
+                .filter(r => r.goalsTotal > 0)
+                .map(r => (r.possible > 0 ? (r.achieved / r.possible) * 10 : r.achieved));
+              const dailyScoreSeries = weekTrajRows
+                .filter(r => r.avgDaily !== null)
+                .map(r => parseFloat(r.avgDaily!));
+              const trendSeries = weeklyPointSeries.length >= 2 ? weeklyPointSeries : dailyScoreSeries;
+              const trajTrend: 'up' | 'down' | 'flat' | 'none' =
+                trendSeries.length < 2
+                  ? 'none'
+                  : trendSeries[trendSeries.length - 1] - trendSeries[0] >= 0.5
+                  ? 'up'
+                  : trendSeries[trendSeries.length - 1] - trendSeries[0] <= -0.5
+                  ? 'down'
+                  : 'flat';
+
+              const slotHeading =
+                weekTrajRows.length > 0
+                  ? `Week-by-Week Trajectory (${weekTrajRows.map(r => r.shortSlot).join(' → ')})`
+                  : 'Week-by-Week Trajectory';
+
+              return (
+                <section className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                    <div>
+                      <span className="text-[10px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full bg-purple-500/10 text-purple-300 border border-purple-500/20">
+                        Inputs &amp; Trajectory
+                      </span>
+                      <h2 className="text-xl font-extrabold text-slate-100 mt-2">{slotHeading}</h2>
+                    </div>
+
+                    {trajTrend !== 'none' && (
+                      <span
+                        className={`self-start sm:self-center inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                          trajTrend === 'up'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : trajTrend === 'down'
+                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {trajTrend === 'up' && <TrendingUp className="w-3.5 h-3.5" />}
+                        {trajTrend === 'down' && <TrendingDown className="w-3.5 h-3.5" />}
+                        {trajTrend === 'flat' && <Minus className="w-3.5 h-3.5" />}
+                        <span>
+                          {trajTrend === 'up'
+                            ? 'Accelerating'
+                            : trajTrend === 'down'
+                            ? 'Slipping'
+                            : 'Steady'}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+
+                  {weekTrajRows.length === 0 ? (
+                    <div className="rounded-2xl bg-slate-950 border border-dashed border-slate-800 p-5 text-center text-xs text-slate-500">
+                      No weeks recorded for {mData.info.label} yet.
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl bg-slate-950 border border-slate-800 overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                            <th className="py-3 px-4">Metric</th>
+                            {weekTrajRows.map(r => (
+                              <th key={r.week.id} className="py-3 px-4">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div>
+                                    <span className="text-purple-300">Week {r.week.weekNumber}</span>
+                                    <div className="text-[9px] font-mono font-normal text-slate-500 normal-case">
+                                      {r.week.startDate.slice(5)} – {r.week.endDate.slice(5)}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      selectWeekGlobal(r.week.id);
+                                      setReviewSubTab('weekly');
+                                    }}
+                                    className="p-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+                                    title={`Open Week ${r.week.weekNumber} Review`}
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </th>
+                            ))}
+                            <th className="py-3 px-4 text-cyan-400 bg-slate-900/60">Month Total / Avg</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/70 font-mono">
+                          <tr>
+                            <td className="py-2.5 px-4 font-sans font-semibold text-slate-300">
+                              Weekly Score (Points)
+                            </td>
+                            {weekTrajRows.map(r => (
+                              <td key={r.week.id} className="py-2.5 px-4 text-amber-300 font-bold">
+                                {r.goalsTotal > 0 ? `${r.achieved}/${r.possible} pts` : '—'}
+                              </td>
+                            ))}
+                            <td className="py-2.5 px-4 text-amber-300 font-bold bg-slate-900/60">
+                              {mData.weeks.length > 0
+                                ? `${mData.avgWeeklyScore}/10 (${mData.weeklyPointsAchieved}/${mData.weeklyPointsPossible} pts)`
+                                : '—'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 px-4 font-sans font-semibold text-slate-300">
+                              Weekly Plan Goals
+                            </td>
+                            {weekTrajRows.map(r => (
+                              <td key={r.week.id} className="py-2.5 px-4 text-purple-300">
+                                {r.goalsTotal > 0 ? `${r.goalsDone}/${r.goalsTotal}` : '—'}
+                              </td>
+                            ))}
+                            <td className="py-2.5 px-4 text-purple-300 font-bold bg-slate-900/60">
+                              {mData.weeklyTasksTotal > 0
+                                ? `${mData.weeklyTasksDone}/${mData.weeklyTasksTotal}`
+                                : '—'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 px-4 font-sans font-semibold text-slate-300">
+                              Daily Discipline
+                            </td>
+                            {weekTrajRows.map(r => (
+                              <td key={r.week.id} className="py-2.5 px-4 text-blue-300">
+                                {r.avgDaily !== null ? `${r.avgDaily}/10 (${r.scoredDaysCount}d)` : '—'}
+                              </td>
+                            ))}
+                            <td className="py-2.5 px-4 text-blue-300 font-bold bg-slate-900/60">
+                              {mData.days.length > 0 ? `${mData.avgDailyScore}/10 (${mData.days.length}d)` : '—'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 px-4 font-sans font-semibold text-slate-300">
+                              Daily Habits Locked
+                            </td>
+                            {weekTrajRows.map(r => (
+                              <td key={r.week.id} className="py-2.5 px-4 text-slate-200">
+                                {r.daysCount > 0 ? `${r.habitRatePct}%` : '—'}
+                              </td>
+                            ))}
+                            <td className="py-2.5 px-4 text-slate-100 font-bold bg-slate-900/60">
+                              {mData.days.length > 0 ? `${mData.habitRatePct}%` : '—'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 px-4 font-sans font-semibold text-slate-300">
+                              GWS Deep Work
+                            </td>
+                            {weekTrajRows.map(r => (
+                              <td key={r.week.id} className="py-2.5 px-4 text-emerald-300">
+                                {r.gwsCount > 0 ? `${r.gwsHours}h (${r.gwsCount})` : '—'}
+                              </td>
+                            ))}
+                            <td className="py-2.5 px-4 text-emerald-300 font-bold bg-slate-900/60">
+                              {mData.gws.length > 0
+                                ? `${mData.gwsHours}h (${mData.gws.length} sprints · ${mData.avgGwsTotal}/15)`
+                                : '—'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 px-4 font-sans font-semibold text-slate-300">
+                              Daily Priorities Done
+                            </td>
+                            {weekTrajRows.map(r => (
+                              <td key={r.week.id} className="py-2.5 px-4 text-slate-300">
+                                {r.tasksTotal > 0 ? `${r.tasksDone}/${r.tasksTotal}` : '—'}
+                              </td>
+                            ))}
+                            <td className="py-2.5 px-4 text-slate-200 font-bold bg-slate-900/60">
+                              {mData.dailyTasksTotal > 0
+                                ? `${mData.dailyTasksDone}/${mData.dailyTasksTotal}`
+                                : '—'}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              );
+            })()}
 
             {/* Monthly Plan Alignment Card */}
             <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
