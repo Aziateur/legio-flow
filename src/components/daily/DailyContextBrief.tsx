@@ -443,12 +443,11 @@ export const DailyContextBrief: React.FC<DailyContextBriefProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveTab('review');
-                      setReviewSubTab('problems');
+                      setActiveTab('dashboard');
                     }}
                     className="inline-flex items-center space-x-1 text-[10px] font-bold text-slate-400 hover:text-amber-300"
                   >
-                    <span>Problem Log</span>
+                    <span>Dashboard</span>
                     <ExternalLink className="w-3 h-3" />
                   </button>
                 </div>

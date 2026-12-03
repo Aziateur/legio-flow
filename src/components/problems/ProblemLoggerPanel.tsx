@@ -627,12 +627,11 @@ export const ProblemLoggerPanel: React.FC<ProblemLoggerPanelProps> = ({
             <button
               type="button"
               onClick={() => {
-                setActiveTab('review');
-                setReviewSubTab('problems');
+                setActiveTab('dashboard');
               }}
               className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] font-bold text-slate-300 transition-colors"
             >
-              <span>{fullEngine ? 'Open Problem Log' : 'Friction Inbox'}</span>
+              <span>{fullEngine ? 'Open Dashboard' : 'Dashboard'}</span>
               <ExternalLink className="w-3 h-3" />
             </button>
           )}

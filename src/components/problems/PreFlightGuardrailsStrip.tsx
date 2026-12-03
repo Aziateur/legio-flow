@@ -644,12 +644,11 @@ export const PreFlightGuardrailsStrip: React.FC<PreFlightGuardrailsStripProps> =
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTab('review');
-                  setReviewSubTab('problems');
+                  setActiveTab('dashboard');
                 }}
                 className="text-[11px] font-bold text-slate-400 hover:text-amber-300"
               >
-                Open Problem Log →
+                Open Dashboard →
               </button>
             </div>
           </div>

@@ -1665,29 +1665,9 @@ export const ReviewHub: React.FC = () => {
               )}
             </div>
 
-            {/* Group 2: Cross-Cutting Ledgers (Problems Inbox LVL 2+, What Works LVL 2+, Vault LVL 3+) */}
-            {(caps.problemsInboxLite || caps.whatWorksPlaybook || caps.vault) && (
+            {/* Group 2: Cross-Cutting Ledgers (What Works LVL 2+, Vault LVL 3+; Problems lives exclusively on Dashboard) */}
+            {(caps.whatWorksPlaybook || caps.vault) && (
               <div className="flex items-center gap-1 p-1 rounded-2xl bg-slate-950 border border-slate-800/80">
-                {caps.problemsInboxLite && (
-                  <button
-                    type="button"
-                    onClick={() => setReviewSubTab('problems')}
-                    onMouseEnter={() => prefetchReviewSubTab('problems')}
-                    onFocus={() => prefetchReviewSubTab('problems')}
-                    className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                      reviewSubTab === 'problems'
-                        ? 'bg-orange-500 text-slate-950 shadow-sm shadow-orange-500/20'
-                        : 'text-slate-300 hover:text-orange-300 hover:bg-slate-900'
-                    }`}
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    <span>
-                      {caps.problemsConstraintEngine ? 'Problems' : 'Friction Inbox'}
-                      {activeProblemCount > 0 ? ` (${activeProblemCount})` : ''}
-                    </span>
-                  </button>
-                )}
-
                 {caps.whatWorksPlaybook && (
                   <button
                     type="button"
@@ -1756,17 +1736,6 @@ export const ReviewHub: React.FC = () => {
 
         </div>
       </div>
-
-      {/* ========================================================================= */}
-      {/* SUB-TAB 0.5: PROBLEM LOG & FEEDBACK LOOP LEDGER                           */}
-      {/* ========================================================================= */}
-      {reviewSubTab === 'problems' && (
-        <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 py-2">
-          <Suspense fallback={<ReviewSubViewFallback />}>
-            <ProblemsLedgerView />
-          </Suspense>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* SUB-TAB 0.6: WHAT WORKS PLAYBOOK (PRINCIPLES, ROUTINES & CATALYSTS)       */}

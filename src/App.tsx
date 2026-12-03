@@ -62,16 +62,9 @@ const MainContent: React.FC = () => {
               <ChecklistView />
             </ErrorBoundary>
           )}
-          {activeTab === 'dashboard' && (
+          {(activeTab === 'dashboard' || activeTab === 'matrix') && (
             <ErrorBoundary key="dashboard" label="Dashboard" onReset={recoverToDaily}>
               <DashboardView />
-            </ErrorBoundary>
-          )}
-          {activeTab === 'matrix' && (
-            <ErrorBoundary key="matrix" label="Weeks Matrix" onReset={recoverToDaily}>
-              <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                <SpreadsheetMatrixView />
-              </div>
             </ErrorBoundary>
           )}
           {activeTab === 'gws' && (

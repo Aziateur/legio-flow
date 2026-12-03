@@ -2056,13 +2056,15 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     if (p1 === 'planning') {
+      if (p2 === 'matrix') {
+        return finalize('dashboard', 'daily', 'daily');
+      }
       const sub: PlanningSubTab =
         p2 === 'weekly' ||
         p2 === 'monthly' ||
         p2 === 'quarterly' ||
         p2 === 'yearly' ||
-        p2 === 'roadmaps' ||
-        p2 === 'matrix'
+        p2 === 'roadmaps'
           ? (p2 as PlanningSubTab)
           : p2 === 'three_year' || p2 === '3year'
           ? 'yearly'
@@ -2073,9 +2075,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return finalize('planning', 'roadmaps', 'daily');
     }
     if (p1 === 'matrix' || p1 === 'spreadsheet') {
-      return finalize('planning', 'matrix', 'daily');
+      return finalize('dashboard', 'daily', 'daily');
     }
     if (p1 === 'review') {
+      if (p2 === 'problems') {
+        return finalize('dashboard', 'daily', 'daily');
+      }
       const sub: ReviewSubTab =
         p2 === 'daily' ||
         p2 === 'gws' ||
@@ -2083,7 +2088,6 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         p2 === 'monthly' ||
         p2 === 'quarterly' ||
         p2 === 'yearly' ||
-        p2 === 'problems' ||
         p2 === 'playbook' ||
         p2 === 'vault'
           ? (p2 as ReviewSubTab)

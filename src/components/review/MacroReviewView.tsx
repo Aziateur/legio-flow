@@ -2362,10 +2362,10 @@ export const MacroReviewView: React.FC<MacroReviewViewProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setReviewSubTab('problems')}
+                    onClick={() => setActiveTab('dashboard')}
                     className="inline-flex items-center space-x-1 text-[11px] font-bold text-rose-300 hover:text-rose-200"
                   >
-                    <span>Manage in Problem Log</span>
+                    <span>Manage in Dashboard</span>
                     <ExternalLink className="w-3 h-3" />
                   </button>
                 </div>

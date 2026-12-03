@@ -824,23 +824,6 @@ export const PlanningHub: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate:
                     <span>Roadmaps</span>
                   </button>
                 )}
-
-                {systemLevel >= 3 && (
-                  <button
-                    type="button"
-                    onClick={() => setPlanningSubTab('matrix')}
-                    onMouseEnter={() => prefetchPlanningSubTab('matrix')}
-                    onFocus={() => prefetchPlanningSubTab('matrix')}
-                    className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                      planningSubTab === 'matrix'
-                        ? 'bg-amber-500 text-slate-950 shadow-sm shadow-amber-500/20'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
-                    }`}
-                  >
-                    <Table className="w-3.5 h-3.5" />
-                    <span>Weeks Matrix</span>
-                  </button>
-                )}
               </div>
             )}
 
@@ -1688,15 +1671,6 @@ export const PlanningHub: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate:
         <Suspense fallback={<SubViewFallback />}>
           <StrategyRoadmapsView />
         </Suspense>
-      )}
-
-      {/* VIEW 6: WEEKS MATRIX */}
-      {planningSubTab === 'matrix' && (
-        <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 py-2">
-          <Suspense fallback={<SubViewFallback />}>
-            <SpreadsheetMatrixView />
-          </Suspense>
-        </div>
       )}
 
       {/* CREATE PLAN MODAL (Weekly, Daily, Monthly & Yearly) */}
