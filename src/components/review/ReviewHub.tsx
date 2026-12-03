@@ -3273,6 +3273,52 @@ export const ReviewHub: React.FC = () => {
                   }
                   compact
                 />
+
+                {/* Weekly Goal Measurability Score (1-10) */}
+                <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center space-x-2">
+                      <div className="p-1.5 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                        <Target className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-100">
+                        Week {targetPlanForReview.weekNumber} Goal Measurability (1–10)
+                      </span>
+                    </div>
+                    <span className="text-xs font-extrabold font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
+                      {targetPlanForReview.goalMeasurabilityScore && targetPlanForReview.goalMeasurabilityScore > 0
+                        ? `${targetPlanForReview.goalMeasurabilityScore}/10`
+                        : 'Not Rated'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-10 gap-1">
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(sc => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() =>
+                          saveWeeklyPlan({
+                            ...targetPlanForReview,
+                            goalMeasurabilityScore:
+                              targetPlanForReview.goalMeasurabilityScore === sc ? 0 : sc
+                          })
+                        }
+                        className={`py-1.5 rounded-xl text-xs font-bold font-mono transition-all ${
+                          targetPlanForReview.goalMeasurabilityScore === sc
+                            ? 'bg-cyan-500 text-slate-950 ring-2 ring-cyan-400 font-extrabold shadow-md shadow-cyan-500/20'
+                            : 'bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-800'
+                        }`}
+                      >
+                        {sc}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-500 font-mono px-1">
+                    <span>1: Vague / Fuzzy</span>
+                    <span>6: Clear Enough</span>
+                    <span>10: Binary &amp; Measurable</span>
+                  </div>
+                </div>
               </>
             );
           })()}
@@ -4316,6 +4362,41 @@ export const ReviewHub: React.FC = () => {
                       {sc}
                     </button>
                   ))}
+                </div>
+
+                {/* Monthly Goal Measurability (1-10) */}
+                <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-400">
+                      Goal Measurability (1–10)
+                    </span>
+                    <span className="text-[11px] font-mono font-bold text-cyan-300">
+                      {mData.saved?.goalMeasurabilityScore && mData.saved.goalMeasurabilityScore > 0
+                        ? `${mData.saved.goalMeasurabilityScore}/10`
+                        : 'Unscored'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-10 gap-1">
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(sc => (
+                      <button
+                        key={sc}
+                        type="button"
+                        onClick={() =>
+                          upsertMonthlyReview(selectedMonth, {
+                            goalMeasurabilityScore:
+                              mData.saved?.goalMeasurabilityScore === sc ? 0 : sc
+                          })
+                        }
+                        className={`py-1 rounded-lg text-[11px] font-bold font-mono transition-all ${
+                          mData.saved?.goalMeasurabilityScore === sc
+                            ? 'bg-cyan-500 text-slate-950 font-extrabold shadow'
+                            : 'bg-slate-950 text-slate-400 border border-slate-800 hover:bg-slate-800'
+                        }`}
+                      >
+                        {sc}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

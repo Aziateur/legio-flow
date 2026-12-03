@@ -313,6 +313,7 @@ export const MacroReviewView: React.FC<MacroReviewViewProps> = ({
 
   // Saved macro review fields
   const score = saved?.score || 0;
+  const measurabilityScore = saved?.goalMeasurabilityScore || 0;
   const headline = saved?.headline || '';
   const wins = saved?.wins || '';
   const courseCorrections = saved?.courseCorrections || '';
@@ -762,6 +763,9 @@ export const MacroReviewView: React.FC<MacroReviewViewProps> = ({
     lines.push(`${periodLabel} — ${isQuarterly ? 'Quarterly Strategic Review' : 'Yearly Executive Review'}`);
     if (headline.trim()) lines.push(`Verdict / Chapter: "${headline.trim()}"`);
     lines.push(`Overall Score: ${score > 0 ? `${score}/10` : 'Unscored'}`);
+    if (measurabilityScore > 0) {
+      lines.push(`Goal Measurability Score: ${measurabilityScore}/10`);
+    }
     const periodAlignMeta = ALIGNMENT_VERDICTS.find(v => v.id === saved?.alignmentVerdict);
     if (periodAlignMeta || periodAlignmentSummary.daysLogged > 0) {
       lines.push(
@@ -2657,31 +2661,64 @@ export const MacroReviewView: React.FC<MacroReviewViewProps> = ({
               </h2>
             </div>
 
-            {/* Overall Period Score 1-10 */}
-            <div className="space-y-1.5 shrink-0">
-              <div className="flex items-center justify-between gap-3">
-                <span className={`text-[10px] font-extrabold uppercase tracking-wider ${accentText}`}>
-                  Overall {isQuarterly ? 'Quarter' : 'Year'} Score
-                </span>
-                <span className={`text-xs font-mono font-bold ${accentText}`}>
-                  {score > 0 ? `${score}/10` : 'Unscored'}
-                </span>
+            {/* Overall Period Score 1-10 & Goal Measurability 1-10 */}
+            <div className="space-y-3 shrink-0">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className={`text-[10px] font-extrabold uppercase tracking-wider ${accentText}`}>
+                    Overall {isQuarterly ? 'Quarter' : 'Year'} Score
+                  </span>
+                  <span className={`text-xs font-mono font-bold ${accentText}`}>
+                    {score > 0 ? `${score}/10` : 'Unscored'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-10 gap-1">
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(sc => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => onUpsertReview(periodKey, { score: sc })}
+                      className={`w-7 py-1 rounded-lg text-[11px] font-bold font-mono transition-all ${
+                        score === sc
+                          ? accentPillActive
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:bg-slate-800'
+                      }`}
+                    >
+                      {sc}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-10 gap-1">
-                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(sc => (
-                  <button
-                    key={sc}
-                    type="button"
-                    onClick={() => onUpsertReview(periodKey, { score: sc })}
-                    className={`w-7 py-1 rounded-lg text-[11px] font-bold font-mono transition-all ${
-                      score === sc
-                        ? accentPillActive
-                        : 'bg-slate-950 text-slate-400 border border-slate-800 hover:bg-slate-800'
-                    }`}
-                  >
-                    {sc}
-                  </button>
-                ))}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-400">
+                    Goal Measurability (1–10)
+                  </span>
+                  <span className="text-xs font-mono font-bold text-cyan-300">
+                    {measurabilityScore > 0 ? `${measurabilityScore}/10` : 'Unscored'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-10 gap-1">
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(sc => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() =>
+                        onUpsertReview(periodKey, {
+                          goalMeasurabilityScore: measurabilityScore === sc ? 0 : sc
+                        })
+                      }
+                      className={`w-7 py-1 rounded-lg text-[11px] font-bold font-mono transition-all ${
+                        measurabilityScore === sc
+                          ? 'bg-cyan-500 text-slate-950 font-extrabold shadow'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:bg-slate-800'
+                      }`}
+                    >
+                      {sc}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

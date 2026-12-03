@@ -5706,6 +5706,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           alignmentNote: primary.alignmentNote?.trim()
             ? primary.alignmentNote
             : secondary.alignmentNote,
+          goalMeasurabilityScore:
+            primary.goalMeasurabilityScore !== undefined
+              ? primary.goalMeasurabilityScore
+              : secondary.goalMeasurabilityScore,
           ...(mergedWeekAudits ? { outcomeAudits: mergedWeekAudits } : {}),
           tasks: mergedTasks,
           achievedScore: computeWeeklyAchievedScore(mergedTasks)
@@ -6134,6 +6138,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...primary,
           headline: primary.headline?.trim() ? primary.headline : secondary.headline,
           score: (primary.score || 0) > 0 ? primary.score : secondary.score,
+          goalMeasurabilityScore:
+            primary.goalMeasurabilityScore !== undefined
+              ? primary.goalMeasurabilityScore
+              : secondary.goalMeasurabilityScore,
           wins: primary.wins?.trim() ? primary.wins : secondary.wins || '',
           blockers: primary.blockers?.trim() ? primary.blockers : secondary.blockers || '',
           courseCorrections: primary.courseCorrections?.trim()

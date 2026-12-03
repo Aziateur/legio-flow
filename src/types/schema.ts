@@ -208,6 +208,7 @@ export interface WeeklyPlan {
   prevPromiseNote?: string;
   alignmentVerdict?: AlignmentVerdict;
   alignmentNote?: string;
+  goalMeasurabilityScore?: number; // 1-10: how clear & measurable the week's goals were
   outcomeAudits?: Record<string, OutcomeAuditEntry>;
   updatedAt: string;
 }
@@ -320,6 +321,7 @@ export interface ReviewEntry {
   startDate: string;
   endDate: string;
   score?: number; // 1-10 execution/discipline rating for the period
+  goalMeasurabilityScore?: number; // 1-10: how clear & measurable the period's goals were
   wins: string;
   blockers: string;
   courseCorrections: string;
