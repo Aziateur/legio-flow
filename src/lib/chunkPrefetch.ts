@@ -24,6 +24,10 @@ export const loadReviewHub = memoLoader(() =>
 export const loadTemplateManager = memoLoader(() =>
   import('../components/templates/TemplateManager').then(m => ({ default: m.TemplateManager }))
 );
+export const loadDashboardView = memoLoader(() =>
+  import('../components/dashboard/DashboardView').then(m => ({ default: m.DashboardView }))
+);
+
 export const loadSpreadsheetMatrixView = memoLoader(() =>
   import('../components/matrix/SpreadsheetMatrixView').then(m => ({ default: m.SpreadsheetMatrixView }))
 );
@@ -60,6 +64,11 @@ export const prefetchMainTab = (tab: AppMainTab) => {
   else if (tab === 'gws') safePrefetch(loadGWSStudio);
   else if (tab === 'review') safePrefetch(loadReviewHub);
   else if (tab === 'matrix') safePrefetch(loadSpreadsheetMatrixView);
+  else if (tab === 'dashboard') {
+    safePrefetch(loadDashboardView);
+    safePrefetch(loadSpreadsheetMatrixView);
+    safePrefetch(loadProblemsLedgerView);
+  }
   else if (tab === 'templates') safePrefetch(loadTemplateManager);
 };
 

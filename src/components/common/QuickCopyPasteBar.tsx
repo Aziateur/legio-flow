@@ -53,6 +53,9 @@ export const QuickCopyPasteBar: React.FC<QuickCopyPasteBarProps> = ({
     }
     text += `Main Tasks Completed: ${currentEntry.mainTasksCompleted}/${currentEntry.mainTasksTotal}\n`;
     text += `Execution Score: ${currentEntry.executionScore > 0 ? `${currentEntry.executionScore}/10` : 'Unscored'}\n`;
+    if (currentEntry.goalMeasurabilityScore && currentEntry.goalMeasurabilityScore > 0) {
+      text += `Goal Measurability Score: ${currentEntry.goalMeasurabilityScore}/10\n`;
+    }
     text += `Automatic Habits: ${currentEntry.automaticTasksCompleted ? 'Yes' : 'No'}\n`;
 
     const dayPrios = getPriorityItemsForEntry(currentEntry);

@@ -2230,6 +2230,53 @@ export const ReviewHub: React.FC = () => {
                 );
               })()}
 
+              {/* Goal Measurability Score (1-10) Interactive Card */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2">
+                    <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                      <Target className="w-4 h-4" />
+                    </div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-100">
+                      Goal Measurability Score (1–10)
+                    </span>
+                  </div>
+                  <span className="text-xs font-extrabold font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
+                    {currentDailyEntry.goalMeasurabilityScore && currentDailyEntry.goalMeasurabilityScore > 0
+                      ? `${currentDailyEntry.goalMeasurabilityScore}/10`
+                      : 'Not Rated'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-10 gap-1 pt-1">
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => (
+                    <button
+                      key={score}
+                      type="button"
+                      onClick={() =>
+                        saveDailyEntry(selectedDate, {
+                          goalMeasurabilityScore:
+                            currentDailyEntry.goalMeasurabilityScore === score ? 0 : score
+                        })
+                      }
+                      className={`py-2 rounded-xl text-xs font-bold font-mono transition-all ${
+                        currentDailyEntry.goalMeasurabilityScore === score
+                          ? 'bg-cyan-500 text-slate-950 ring-2 ring-cyan-400 font-extrabold shadow-md shadow-cyan-500/20'
+                          : 'bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-800'
+                      }`}
+                    >
+                      {score}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex justify-between text-[10px] text-slate-500 font-mono px-1">
+                  <span>1: Vague / Fuzzy</span>
+                  <span>6: Clear Enough</span>
+                  <span>10: Binary &amp; Measurable</span>
+                </div>
+              </div>
+
               {/* Daily Alignment Check (Did I follow the plan — or make a Better Pivot vs. Unwise Drift?) */}
               <AlignmentVerdictSelector
                 title="Plan Alignment & Judgment"

@@ -1,6 +1,6 @@
 import { SystemLevel } from '../types/schema';
 
-export type AppMainTab = 'planning' | 'checklist' | 'gws' | 'review' | 'templates' | 'matrix';
+export type AppMainTab = 'planning' | 'checklist' | 'dashboard' | 'gws' | 'review' | 'templates' | 'matrix';
 export type AppPlanningSubTab = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'roadmaps' | 'matrix';
 export type AppReviewSubTab =
   | 'daily'
@@ -158,6 +158,7 @@ export const coerceActiveTabForLevel = (tab: AppMainTab, level: SystemLevel): Ap
   const caps = getLevelCapabilities(level);
   if (tab === 'gws' && !caps.gwsStudio) return 'planning';
   if (tab === 'matrix' && !caps.weeksMatrix) return 'planning';
+  if (tab === 'dashboard' && !caps.weeksMatrix && !caps.problemsInboxLite) return 'planning';
   return tab;
 };
 

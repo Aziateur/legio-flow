@@ -8,6 +8,7 @@ import {
   Upload, 
   Flame,
   CheckCircle2,
+  LayoutDashboard,
   Menu,
   X,
   Bell,
@@ -155,6 +156,12 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
   const allNavItems = [
     { id: 'planning' as const, label: 'Planning Hub', icon: Compass, enabled: caps.dailyPlan },
     { id: 'checklist' as const, label: 'Checklist', icon: CheckCircle2, enabled: caps.dailyChecklist },
+    {
+      id: 'dashboard' as const,
+      label: 'Dashboard',
+      icon: LayoutDashboard,
+      enabled: caps.weeksMatrix || caps.problemsInboxLite
+    },
     { id: 'gws' as const, label: 'GWS Studio', icon: Timer, enabled: caps.gwsStudio },
     { id: 'review' as const, label: 'Review Hub', icon: TrendingUp, enabled: caps.dailyReview }
   ];

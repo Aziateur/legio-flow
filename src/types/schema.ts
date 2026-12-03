@@ -171,6 +171,7 @@ export interface DailyEntry {
   mainTasksCompleted: number;
   mainTasksTotal: number;
   executionScore: number; // e.g. 6 out of 10
+  goalMeasurabilityScore?: number; // 1-10: how clear & measurable today's goals were
   automaticTasksCompleted: boolean;
   automaticTaskList?: TaskItem[];
   daySpirit?: string; // Goal / Spirit of the day

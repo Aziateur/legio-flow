@@ -87,7 +87,7 @@ import {
   AdminUserStateRow
 } from '../lib/supabase';
 
-export type MainTab = 'planning' | 'checklist' | 'matrix' | 'gws' | 'review' | 'templates';
+export type MainTab = 'planning' | 'checklist' | 'dashboard' | 'matrix' | 'gws' | 'review' | 'templates';
 export type PlanningSubTab = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'roadmaps' | 'matrix';
 export type ReviewSubTab = 'vault' | 'problems' | 'playbook' | 'daily' | 'gws' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
 
@@ -2093,6 +2093,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return finalize('review', 'daily', sub);
     }
     if (p1 === 'checklist') return finalize('checklist', 'daily', 'daily');
+    if (p1 === 'dashboard') return finalize('dashboard', 'daily', 'daily');
     if (p1 === 'gws') return finalize('gws', 'daily', 'daily');
     if (p1 === 'templates') return finalize('templates', 'daily', 'daily');
 
@@ -5347,6 +5348,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (d.reviewNotes && d.reviewNotes.trim().length > 0) ||
           (d.problemsEncountered && d.problemsEncountered.trim().length > 0) ||
           d.executionScore > 0 ||
+          Boolean(d.goalMeasurabilityScore && d.goalMeasurabilityScore > 0) ||
           d.automaticTasksCompleted ||
           (d.gwsSessionIds && d.gwsSessionIds.length > 0) ||
           (d.energyCheck &&
@@ -5485,6 +5487,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ? chosen.problemsEncountered
           : other.problemsEncountered || '';
         const mergedScore = chosen.executionScore > 0 ? chosen.executionScore : other.executionScore || 0;
+        const mergedMeasurabilityScore =
+          chosen.goalMeasurabilityScore !== undefined
+            ? chosen.goalMeasurabilityScore
+            : other.goalMeasurabilityScore;
         const mergedEnergyCheck: DailyEnergyCheck | undefined =
           chosen.energyCheck || other.energyCheck
             ? {
@@ -5513,6 +5519,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           mergedPrios.length !== (c.priorityItems || []).length ||
           mergedReviewNotes !== (c.reviewNotes || '') ||
           (mergedDaySpirit || '') !== (c.daySpirit || '') ||
+          (mergedMeasurabilityScore || 0) !== (c.goalMeasurabilityScore || 0) ||
           JSON.stringify(mergedEnergyCheck || null) !== JSON.stringify(c.energyCheck || null) ||
           mergedAlignmentVerdict !== c.alignmentVerdict ||
           (mergedAlignmentNote || '') !== (c.alignmentNote || '') ||
@@ -5530,6 +5537,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           reviewNotes: mergedReviewNotes,
           problemsEncountered: mergedProblems,
           executionScore: mergedScore,
+          goalMeasurabilityScore:
+            mergedMeasurabilityScore && mergedMeasurabilityScore > 0
+              ? mergedMeasurabilityScore
+              : undefined,
           updatedAt: lTime >= cTime ? l.updatedAt || chosen.updatedAt : chosen.updatedAt,
           daySpirit: mergedDaySpirit?.trim() ? mergedDaySpirit : undefined,
           ...(mergedEnergyCheck ? { energyCheck: mergedEnergyCheck } : {}),

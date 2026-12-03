@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { PlanningHub } from './components/planning/PlanningHub';
 import {
   loadChecklistView,
+  loadDashboardView,
   loadGWSStudio,
   loadReviewHub,
   loadSpreadsheetMatrixView,
@@ -18,6 +19,7 @@ const ReviewHub = lazy(loadReviewHub);
 const TemplateManager = lazy(loadTemplateManager);
 const SpreadsheetMatrixView = lazy(loadSpreadsheetMatrixView);
 const ChecklistView = lazy(loadChecklistView);
+const DashboardView = lazy(loadDashboardView);
 
 const TabLoadingFallback: React.FC = () => (
   <div className="max-w-3xl mx-auto px-6 py-20 flex flex-col items-center justify-center space-y-3 text-slate-500">
@@ -58,6 +60,11 @@ const MainContent: React.FC = () => {
           {activeTab === 'checklist' && (
             <ErrorBoundary key="checklist" label="Checklist" onReset={recoverToDaily}>
               <ChecklistView />
+            </ErrorBoundary>
+          )}
+          {activeTab === 'dashboard' && (
+            <ErrorBoundary key="dashboard" label="Dashboard" onReset={recoverToDaily}>
+              <DashboardView />
             </ErrorBoundary>
           )}
           {activeTab === 'matrix' && (
