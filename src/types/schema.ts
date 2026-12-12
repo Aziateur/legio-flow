@@ -165,6 +165,16 @@ export interface ScheduledRestBlock {
   completed: boolean;
 }
 
+export type HibernationNecessityVerdict = 'necessary' | 'mixed' | 'coping';
+export type HibernationRepeatRisk = 'one_off' | 'likely_repeat' | 'preventable_now';
+
+export interface HibernationAudit {
+  verdict?: HibernationNecessityVerdict;
+  trigger?: string;
+  repeatRisk?: HibernationRepeatRisk;
+  preventionNote?: string;
+}
+
 export interface DailyEntry {
   date: string; // YYYY-MM-DD
   templateId: string;
@@ -177,6 +187,7 @@ export interface DailyEntry {
   daySpirit?: string; // Goal / Spirit of the day
   isHibernationDay?: boolean; // Everything on hold today — classified as Rest in Weekly Matrix (excluded from missed)
   hibernationNote?: string; // Optional reason/note for Hibernation Day
+  hibernationAudit?: HibernationAudit; // End-of-week audit: necessary vs coping, trigger, repeat risk
   planNotes: string; // e.g. Day priorities
   priorityItems?: DailyPriorityItem[];
   restBlocks?: ScheduledRestBlock[]; // LVL 0 / recovery scheduled rest blocks

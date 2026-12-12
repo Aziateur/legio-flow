@@ -5521,6 +5521,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           chosen.isHibernationDay !== undefined ? chosen.isHibernationDay : other.isHibernationDay;
         const mergedHibernationNote =
           chosen.hibernationNote !== undefined ? chosen.hibernationNote : other.hibernationNote;
+        const mergedHibernationAudit =
+          chosen.hibernationAudit || other.hibernationAudit
+            ? { ...(other.hibernationAudit || {}), ...(chosen.hibernationAudit || {}) }
+            : undefined;
         const mergedAlignmentVerdict = chosen.alignmentVerdict || other.alignmentVerdict;
         const mergedAlignmentNote = chosen.alignmentNote?.trim()
           ? chosen.alignmentNote
@@ -5533,6 +5537,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (mergedDaySpirit || '') !== (c.daySpirit || '') ||
           Boolean(mergedIsHibernationDay) !== Boolean(c.isHibernationDay) ||
           (mergedHibernationNote || '') !== (c.hibernationNote || '') ||
+          JSON.stringify(mergedHibernationAudit || null) !== JSON.stringify(c.hibernationAudit || null) ||
           (mergedMeasurabilityScore || 0) !== (c.goalMeasurabilityScore || 0) ||
           JSON.stringify(mergedEnergyCheck || null) !== JSON.stringify(c.energyCheck || null) ||
           mergedAlignmentVerdict !== c.alignmentVerdict ||
@@ -5559,6 +5564,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           daySpirit: mergedDaySpirit?.trim() ? mergedDaySpirit : undefined,
           isHibernationDay: mergedIsHibernationDay ? true : undefined,
           hibernationNote: mergedHibernationNote?.trim() ? mergedHibernationNote : undefined,
+          ...(mergedHibernationAudit ? { hibernationAudit: mergedHibernationAudit } : {}),
           ...(mergedEnergyCheck ? { energyCheck: mergedEnergyCheck } : {}),
           ...(mergedAlignmentVerdict ? { alignmentVerdict: mergedAlignmentVerdict } : {}),
           ...(mergedAlignmentNote?.trim() ? { alignmentNote: mergedAlignmentNote } : {}),

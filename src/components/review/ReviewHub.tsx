@@ -18,6 +18,7 @@ import {
   OutcomeAuditEntry,
   OutcomeRootCause,
   PromiseVerdict,
+  HibernationAudit,
   TaskItem
 } from '../../types/schema';
 import { QuickCopyPasteBar } from '../common/QuickCopyPasteBar';
@@ -102,6 +103,7 @@ import {
   FilePlus,
   Compass,
   ArrowRight,
+  Moon,
   Zap
 } from 'lucide-react';
 
@@ -3288,6 +3290,253 @@ export const ReviewHub: React.FC = () => {
                     <span>10: Binary &amp; Measurable</span>
                   </div>
                 </div>
+
+                {/* End-of-Week Hibernation Days Audit (Necessary Rest vs. Coping Mechanism, Trigger & Repeat Risk) */}
+                {(() => {
+                  const weekHibernationDays = Object.values(dailyEntries)
+                    .filter(
+                      d =>
+                        d.isHibernationDay &&
+                        d.date >= targetPlanForReview.startDate &&
+                        d.date <= targetPlanForReview.endDate
+                    )
+                    .sort((a, b) => a.date.localeCompare(b.date));
+
+                  if (weekHibernationDays.length === 0) return null;
+
+                  const copingCount = weekHibernationDays.filter(
+                    d => d.hibernationAudit?.verdict === 'coping'
+                  ).length;
+
+                  const updateHibernationAudit = (
+                    dayDate: string,
+                    existingAudit: HibernationAudit | undefined,
+                    patch: Partial<HibernationAudit>
+                  ) => {
+                    saveDailyEntry(dayDate, {
+                      hibernationAudit: { ...(existingAudit || {}), ...patch }
+                    });
+                  };
+
+                  return (
+                    <div className="bg-slate-900/90 border border-indigo-500/35 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center space-x-2.5">
+                          <div className="p-2 rounded-xl bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                            <Moon className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-300">
+                              Hibernation Days Audit ({weekHibernationDays.length} this week)
+                            </h3>
+                            <p className="text-[11px] text-slate-400">
+                              Honest check: was each hibernation day genuinely needed rest, or a coping mechanism?
+                            </p>
+                          </div>
+                        </div>
+                        {copingCount > 0 && (
+                          <span className="px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/35 text-[11px] font-bold text-rose-300">
+                            {copingCount} Coping Flag{copingCount === 1 ? '' : 's'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        {weekHibernationDays.map(day => {
+                          const audit = day.hibernationAudit || {};
+                          const dayLabel = new Date(`${day.date}T12:00:00`).toLocaleDateString('en-US', {
+                            weekday: 'short',
+                            month: 'short',
+                            day: 'numeric'
+                          });
+                          const needsGuardrail =
+                            audit.verdict === 'coping' ||
+                            audit.verdict === 'mixed' ||
+                            audit.repeatRisk === 'likely_repeat' ||
+                            audit.repeatRisk === 'preventable_now';
+
+                          return (
+                            <div
+                              key={day.date}
+                              className={`rounded-2xl border p-4 space-y-3 ${
+                                audit.verdict === 'coping'
+                                  ? 'bg-rose-950/15 border-rose-500/35'
+                                  : audit.verdict === 'necessary'
+                                  ? 'bg-slate-950/80 border-emerald-500/30'
+                                  : 'bg-slate-950/80 border-slate-800'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-xs font-extrabold text-indigo-300">
+                                    {day.date}
+                                  </span>
+                                  <span className="text-xs text-slate-400">({dayLabel})</span>
+                                  {day.hibernationNote?.trim() && (
+                                    <span className="text-xs text-slate-300 italic">
+                                      &ldquo;{day.hibernationNote.trim()}&rdquo;
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* 1. Necessary or Coping? */}
+                              <div className="space-y-1.5">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                  1. Was it necessary?
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(
+                                    [
+                                      {
+                                        id: 'necessary',
+                                        label: 'Necessary Rest',
+                                        activeCls: 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                      },
+                                      {
+                                        id: 'mixed',
+                                        label: 'Mixed',
+                                        activeCls: 'bg-amber-500 text-slate-950 border-amber-400'
+                                      },
+                                      {
+                                        id: 'coping',
+                                        label: 'Coping Mechanism',
+                                        activeCls: 'bg-rose-500 text-slate-950 border-rose-400'
+                                      }
+                                    ] as const
+                                  ).map(opt => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() =>
+                                        updateHibernationAudit(day.date, audit, { verdict: opt.id })
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                                        audit.verdict === opt.id
+                                          ? opt.activeCls
+                                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* 2. What triggered it? */}
+                              <div className="space-y-1">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                  2. What triggered it?
+                                </span>
+                                <input
+                                  type="text"
+                                  value={audit.trigger || ''}
+                                  onChange={e =>
+                                    updateHibernationAudit(day.date, audit, { trigger: e.target.value })
+                                  }
+                                  placeholder="e.g. nervous system crash, bad sleep, overwhelm, avoiding a hard task..."
+                                  className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-400/50 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-600 focus:outline-none"
+                                />
+                              </div>
+
+                              {/* 3. Will it repeat? */}
+                              <div className="space-y-1.5">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                  3. Will it repeat?
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {(
+                                    [
+                                      {
+                                        id: 'one_off',
+                                        label: 'One-off (Unlikely)',
+                                        activeCls: 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                      },
+                                      {
+                                        id: 'preventable_now',
+                                        label: 'Preventable Now',
+                                        activeCls: 'bg-amber-500 text-slate-950 border-amber-400'
+                                      },
+                                      {
+                                        id: 'likely_repeat',
+                                        label: 'Likely to Repeat',
+                                        activeCls: 'bg-rose-500 text-slate-950 border-rose-400'
+                                      }
+                                    ] as const
+                                  ).map(opt => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() =>
+                                        updateHibernationAudit(day.date, audit, { repeatRisk: opt.id })
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                                        audit.repeatRisk === opt.id
+                                          ? opt.activeCls
+                                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* 4. Guardrail + Optional Log as Problem when coping or repeat risk */}
+                              {needsGuardrail && (
+                                <div className="pt-2 border-t border-slate-800/80 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                  <input
+                                    type="text"
+                                    value={audit.preventionNote || ''}
+                                    onChange={e =>
+                                      updateHibernationAudit(day.date, audit, {
+                                        preventionNote: e.target.value
+                                      })
+                                    }
+                                    placeholder="Guardrail: how to prevent this from becoming a coping pattern..."
+                                    className="flex-1 bg-slate-900 border border-slate-800 focus:border-amber-400/50 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-600 focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const title =
+                                        audit.trigger?.trim()
+                                          ? `Hibernation trigger: ${audit.trigger.trim()}`
+                                          : `Coping hibernation on ${day.date}`;
+                                      addProblem({
+                                        title,
+                                        category: 'mindset',
+                                        classified: false,
+                                        scale: 'friction',
+                                        severity: audit.verdict === 'coping' ? 3 : 2,
+                                        sourceType: 'weekly',
+                                        date: day.date,
+                                        sourceRef: targetPlanForReview.id,
+                                        note: [
+                                          audit.verdict ? `Verdict: ${audit.verdict}` : '',
+                                          audit.repeatRisk ? `Repeat risk: ${audit.repeatRisk}` : '',
+                                          audit.preventionNote?.trim()
+                                            ? `Guardrail: ${audit.preventionNote.trim()}`
+                                            : ''
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')
+                                      });
+                                    }}
+                                    className="shrink-0 px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-[11px] font-bold text-rose-300 transition-colors"
+                                    title="Send this trigger to your Problems Dashboard so you can design a real fix"
+                                  >
+                                    + Log as Problem
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             );
           })()}

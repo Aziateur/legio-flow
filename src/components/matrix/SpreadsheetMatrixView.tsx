@@ -1145,8 +1145,19 @@ export const SpreadsheetMatrixView: React.FC = () => {
                                 {/* Coherent Daily Checklist Badge */}
                                 <div
                                   title={
-                                    checklistStatus.state === 'rest' && entry?.hibernationNote?.trim()
-                                      ? `Rest (Hibernation): ${entry.hibernationNote.trim()}`
+                                    checklistStatus.state === 'rest'
+                                      ? [
+                                          'Rest (Hibernation)',
+                                          entry?.hibernationAudit?.verdict
+                                            ? `Verdict: ${entry.hibernationAudit.verdict}`
+                                            : '',
+                                          entry?.hibernationAudit?.trigger?.trim()
+                                            ? `Trigger: ${entry.hibernationAudit.trigger.trim()}`
+                                            : '',
+                                          entry?.hibernationNote?.trim() || ''
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')
                                       : undefined
                                   }
                                   className={`inline-flex items-center space-x-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
@@ -1155,14 +1166,21 @@ export const SpreadsheetMatrixView: React.FC = () => {
                                       : checklistStatus.state === 'missed'
                                       ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
                                       : checklistStatus.state === 'rest'
-                                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
+                                      ? entry?.hibernationAudit?.verdict === 'coping'
+                                        ? 'bg-rose-500/10 text-rose-300 border-rose-500/35'
+                                        : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
                                       : checklistStatus.state === 'pending_today'
                                       ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                                       : 'bg-slate-950/80 text-slate-500 border-slate-800'
                                   }`}
                                 >
                                   <span className={getDotClass(checklistStatus.state, 'sm')} />
-                                  <span>{getStatusLabel(checklistStatus.state)}</span>
+                                  <span>
+                                    {checklistStatus.state === 'rest' &&
+                                    entry?.hibernationAudit?.verdict === 'coping'
+                                      ? 'Rest · Coping'
+                                      : getStatusLabel(checklistStatus.state)}
+                                  </span>
                                 </div>
                               </div>
 
