@@ -153,6 +153,7 @@ export const SpreadsheetMatrixView: React.FC = () => {
             (entry.executionScore > 0 ||
               entry.mainTasksCompleted > 0 ||
               entry.automaticTasksCompleted ||
+              entry.isHibernationDay ||
               (entry.planNotes && entry.planNotes.trim().length > 0) ||
               (entry.priorityItems && entry.priorityItems.some(p => p.text.trim().length > 0)) ||
               (entry.reviewNotes && entry.reviewNotes.trim().length > 0))
@@ -173,6 +174,7 @@ export const SpreadsheetMatrixView: React.FC = () => {
     const seen = new Set<string>();
     let done = 0;
     let missed = 0;
+    let rest = 0;
     let pendingToday = false;
 
     displayedWeeks.forEach(week => {
@@ -183,13 +185,14 @@ export const SpreadsheetMatrixView: React.FC = () => {
         const st = getDailyChecklistStatusForDate(dStr, checklistItems, dailyEntries, todayDate);
         if (st.state === 'done') done += 1;
         else if (st.state === 'missed') missed += 1;
+        else if (st.state === 'rest') rest += 1;
         else if (st.state === 'pending_today') pendingToday = true;
       });
     });
 
     const denominator = done + missed;
     const pct = denominator > 0 ? Math.round((done / denominator) * 100) : null;
-    return { done, missed, pendingToday, pct };
+    return { done, missed, rest, pendingToday, pct };
   }, [displayedWeeks, scopeMode, selectedYear, checklistItems, dailyEntries, todayDate]);
 
   const handleDayClick = (dateStr: string) => {
@@ -363,6 +366,8 @@ export const SpreadsheetMatrixView: React.FC = () => {
         return `${dim} rounded-full shrink-0 bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.5)]`;
       case 'pending_today':
         return `${dim} rounded-full shrink-0 bg-amber-400 ring-2 ring-amber-400/35`;
+      case 'rest':
+        return `${dim} rounded-full shrink-0 bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.65)]`;
       case 'untracked':
         return `${dim} rounded-full shrink-0 bg-slate-700/80`;
       case 'upcoming':
@@ -378,6 +383,8 @@ export const SpreadsheetMatrixView: React.FC = () => {
         return 'Missed';
       case 'pending_today':
         return 'Today Pending';
+      case 'rest':
+        return 'Rest';
       case 'untracked':
         return 'Not Tracked';
       case 'upcoming':
@@ -420,6 +427,15 @@ export const SpreadsheetMatrixView: React.FC = () => {
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.5)]" />
                 <span>{consistencyStats.missed} Missed</span>
               </span>
+              {consistencyStats.rest > 0 && (
+                <>
+                  <span className="text-slate-700">|</span>
+                  <span className="inline-flex items-center space-x-1.5 text-indigo-300 font-bold">
+                    <span className="w-2.5 h-2.5 rounded-full bg-indigo-400 shadow-[0_0_6px_rgba(129,140,248,0.6)]" />
+                    <span>{consistencyStats.rest} Rest</span>
+                  </span>
+                </>
+              )}
               {consistencyStats.pendingToday && (
                 <>
                   <span className="text-slate-700">|</span>
@@ -448,6 +464,10 @@ export const SpreadsheetMatrixView: React.FC = () => {
               <span className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 border border-amber-500/30 font-bold">
                 <span className="w-2 h-2 rounded-full bg-amber-400" />
                 <span>Today</span>
+              </span>
+              <span className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-indigo-500/10 text-indigo-300 border border-indigo-500/30 font-bold">
+                <span className="w-2 h-2 rounded-full bg-indigo-400" />
+                <span>Rest</span>
               </span>
               <span className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-slate-950 text-slate-400 border border-slate-800 font-bold">
                 <span className="w-2 h-2 rounded-full bg-slate-700" />
@@ -1124,11 +1144,18 @@ export const SpreadsheetMatrixView: React.FC = () => {
 
                                 {/* Coherent Daily Checklist Badge */}
                                 <div
+                                  title={
+                                    checklistStatus.state === 'rest' && entry?.hibernationNote?.trim()
+                                      ? `Rest (Hibernation): ${entry.hibernationNote.trim()}`
+                                      : undefined
+                                  }
                                   className={`inline-flex items-center space-x-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
                                     checklistStatus.state === 'done'
                                       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                       : checklistStatus.state === 'missed'
                                       ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                      : checklistStatus.state === 'rest'
+                                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
                                       : checklistStatus.state === 'pending_today'
                                       ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                                       : 'bg-slate-950/80 text-slate-500 border-slate-800'

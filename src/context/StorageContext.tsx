@@ -429,7 +429,7 @@ const normalizeDailyEntryFields = (date: string, entry: DailyEntry): DailyEntry 
   };
 };
 
-export type DailyChecklistDayState = 'done' | 'missed' | 'pending_today' | 'untracked' | 'upcoming';
+export type DailyChecklistDayState = 'done' | 'missed' | 'pending_today' | 'rest' | 'untracked' | 'upcoming';
 
 const extractIsoDate = (raw?: string): string | undefined => {
   if (!raw || typeof raw !== 'string') return undefined;
@@ -507,6 +507,9 @@ export function getDailyChecklistStatusForDate(
   );
   const activeTotal = activeItems.length;
   const completedCount = activeItems.filter(i => (i.completedPeriods || []).includes(dateStr)).length;
+  if (dailyEntries[dateStr]?.isHibernationDay) {
+    return { state: 'rest', done: false, completedCount, activeTotal };
+  }
   const allActiveDone = activeTotal > 0 && completedCount === activeTotal;
   const manualDone = Boolean(dailyEntries[dateStr]?.automaticTasksCompleted);
   const done = allActiveDone || manualDone;
@@ -5348,6 +5351,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       Boolean(
         (d.priorityItems && d.priorityItems.length > 0) ||
           (d.daySpirit && d.daySpirit.trim().length > 0) ||
+          Boolean(d.isHibernationDay) ||
           (d.planNotes && d.planNotes.trim().length > 0) ||
           (d.reviewNotes && d.reviewNotes.trim().length > 0) ||
           (d.problemsEncountered && d.problemsEncountered.trim().length > 0) ||
@@ -5513,6 +5517,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
         const mergedDaySpirit =
           chosen.daySpirit !== undefined ? chosen.daySpirit : other.daySpirit;
+        const mergedIsHibernationDay =
+          chosen.isHibernationDay !== undefined ? chosen.isHibernationDay : other.isHibernationDay;
+        const mergedHibernationNote =
+          chosen.hibernationNote !== undefined ? chosen.hibernationNote : other.hibernationNote;
         const mergedAlignmentVerdict = chosen.alignmentVerdict || other.alignmentVerdict;
         const mergedAlignmentNote = chosen.alignmentNote?.trim()
           ? chosen.alignmentNote
@@ -5523,6 +5531,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           mergedPrios.length !== (c.priorityItems || []).length ||
           mergedReviewNotes !== (c.reviewNotes || '') ||
           (mergedDaySpirit || '') !== (c.daySpirit || '') ||
+          Boolean(mergedIsHibernationDay) !== Boolean(c.isHibernationDay) ||
+          (mergedHibernationNote || '') !== (c.hibernationNote || '') ||
           (mergedMeasurabilityScore || 0) !== (c.goalMeasurabilityScore || 0) ||
           JSON.stringify(mergedEnergyCheck || null) !== JSON.stringify(c.energyCheck || null) ||
           mergedAlignmentVerdict !== c.alignmentVerdict ||
@@ -5547,6 +5557,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : undefined,
           updatedAt: lTime >= cTime ? l.updatedAt || chosen.updatedAt : chosen.updatedAt,
           daySpirit: mergedDaySpirit?.trim() ? mergedDaySpirit : undefined,
+          isHibernationDay: mergedIsHibernationDay ? true : undefined,
+          hibernationNote: mergedHibernationNote?.trim() ? mergedHibernationNote : undefined,
           ...(mergedEnergyCheck ? { energyCheck: mergedEnergyCheck } : {}),
           ...(mergedAlignmentVerdict ? { alignmentVerdict: mergedAlignmentVerdict } : {}),
           ...(mergedAlignmentNote?.trim() ? { alignmentNote: mergedAlignmentNote } : {}),

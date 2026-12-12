@@ -21,7 +21,8 @@ import {
   ArrowRight,
   Plus,
   ArrowDownToLine,
-  ListChecks
+  ListChecks,
+  Moon
 } from 'lucide-react';
 import { ChecklistItem } from '../../types/schema';
 import { shiftDateString } from '../../lib/energyAnalytics';
@@ -67,6 +68,7 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
 
   const [quickWeekGoalInput, setQuickWeekGoalInput] = useState('');
   const [showChecklistPuller, setShowChecklistPuller] = useState(false);
+  const [showHeldPlan, setShowHeldPlan] = useState(false);
   const [pushNotice, setPushNotice] = useState<{ message: string; targetDate: string } | null>(null);
   const caps = getLevelCapabilities(systemLevel);
 
@@ -102,10 +104,12 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
     return currentWeekRange.days.map((dateStr) => {
       const d = new Date(`${dateStr}T12:00:00`);
       const dayEntry = dailyEntries[dateStr];
+      const isRestDay = Boolean(dayEntry?.isHibernationDay);
       const hasPlan = !!(
         dayEntry &&
         ((dayEntry.planNotes && dayEntry.planNotes.trim().length > 0) ||
-          (dayEntry.daySpirit && dayEntry.daySpirit.trim().length > 0))
+          (dayEntry.daySpirit && dayEntry.daySpirit.trim().length > 0) ||
+          isRestDay)
       );
       const completedTasks = dayEntry?.mainTasksCompleted || 0;
       return {
@@ -115,6 +119,7 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
         isCurrent: dateStr === selectedDate,
         isToday: dateStr === todayDate,
         hasPlan,
+        isRestDay,
         completedTasks
       };
     });
@@ -583,10 +588,27 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
             )}
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-2 sm:space-x-3">
             <span className="hidden md:inline text-[11px] font-mono font-bold text-amber-400">
               Week {activeWeeklyPlan.weekNumber} ({activeWeeklyPlan.startDate.slice(5)} → {activeWeeklyPlan.endDate.slice(5)})
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !currentEntry.isHibernationDay;
+                saveDailyEntry(selectedDate, { isHibernationDay: next });
+                if (next) setShowHeldPlan(false);
+              }}
+              className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                currentEntry.isHibernationDay
+                  ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/30'
+                  : 'bg-slate-800/60 hover:bg-indigo-500/15 text-slate-300 hover:text-indigo-300 border-slate-700/60 hover:border-indigo-500/35'
+              }`}
+              title="Put everything on hold today and classify this day as Rest in the Weekly Matrix"
+            >
+              <Moon className="w-3.5 h-3.5" />
+              <span>{currentEntry.isHibernationDay ? 'Hibernation ON' : 'Hibernation Day'}</span>
+            </button>
             {isAdmin && (
               <button
                 onClick={onCustomizeTemplate}
@@ -621,7 +643,13 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
               {item.hasPlan && (
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    item.isCurrent ? 'bg-slate-950' : item.completedTasks > 0 ? 'bg-emerald-400' : 'bg-amber-400'
+                    item.isCurrent
+                      ? 'bg-slate-950'
+                      : item.isRestDay
+                      ? 'bg-indigo-400'
+                      : item.completedTasks > 0
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-400'
                   }`}
                 />
               )}
@@ -630,6 +658,119 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
         </div>
       </div>
 
+      {/* Hibernation Day Banner (Everything On Hold — Classified as Rest in Weekly Matrix) */}
+      {currentEntry.isHibernationDay && (() => {
+        const openTodayPrios = getPriorityItemsForEntry(currentEntry).filter(
+          p => !p.completed && !p.pushedToDate
+        );
+        const handleDeferOpenTasksToTomorrow = () => {
+          if (openTodayPrios.length === 0) return;
+          const nextDate = shiftDateString(selectedDate, 1);
+          const nextEntry = getEntryForDate(nextDate);
+          const nextExisting = getPriorityItemsForEntry(nextEntry);
+          const additions = openTodayPrios
+            .filter(
+              row =>
+                !nextExisting.some(
+                  p =>
+                    (row.subTaskId && p.subTaskId === row.subTaskId) ||
+                    (row.weeklyTaskId && !row.subTaskId && p.weeklyTaskId === row.weeklyTaskId && !p.subTaskId) ||
+                    (row.checklistItemId && p.checklistItemId === row.checklistItemId) ||
+                    p.text.trim().toLowerCase() === row.text.trim().toLowerCase()
+                )
+            )
+            .map(row => ({
+              id: `prio_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              text: row.text.trim(),
+              completed: false,
+              ...(row.weeklyTaskId ? { weeklyTaskId: row.weeklyTaskId } : {}),
+              ...(row.subTaskId ? { subTaskId: row.subTaskId } : {}),
+              ...(row.checklistItemId ? { checklistItemId: row.checklistItemId } : {}),
+              pushedFromDate: selectedDate
+            }));
+          if (additions.length > 0) {
+            const nextItems = [...nextExisting, ...additions];
+            saveDailyEntry(nextDate, {
+              planNotes: formatPriorityItemsToPlanNotes(nextItems),
+              priorityItems: nextItems,
+              mainTasksCompleted: nextItems.filter(i => i.completed).length,
+              mainTasksTotal: Math.max(3, nextItems.length)
+            });
+          }
+          const updatedToday = getPriorityItemsForEntry(currentEntry).map(item =>
+            !item.completed && !item.pushedToDate ? { ...item, pushedToDate: nextDate } : item
+          );
+          saveDailyEntry(selectedDate, {
+            planNotes: formatPriorityItemsToPlanNotes(updatedToday),
+            priorityItems: updatedToday,
+            mainTasksCompleted: updatedToday.filter(i => i.completed).length,
+            mainTasksTotal: Math.max(3, updatedToday.length)
+          });
+        };
+
+        return (
+          <div className="bg-gradient-to-br from-indigo-950/50 via-slate-900 to-slate-950 border border-indigo-500/35 rounded-3xl p-5 sm:p-6 shadow-xl space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start space-x-3">
+                <div className="p-2.5 rounded-2xl bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
+                  <Moon className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-300">
+                    Hibernation Day · Rest
+                  </span>
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-100">
+                    Everything is on hold for {selectedDate}
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Classified as <strong className="text-indigo-300">Rest</strong> in the Weekly Matrix — daily habits and tasks won&apos;t count as missed.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {openTodayPrios.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDeferOpenTasksToTomorrow}
+                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 transition-colors"
+                  >
+                    Move {openTodayPrios.length} open task{openTodayPrios.length === 1 ? '' : 's'} to tomorrow →
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowHeldPlan(v => !v)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-300 transition-colors"
+                >
+                  {showHeldPlan ? 'Hide held plan' : 'Peek at held plan'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveDailyEntry(selectedDate, { isHibernationDay: false });
+                    setShowHeldPlan(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-slate-950 text-xs font-extrabold transition-colors"
+                >
+                  Exit Hibernation
+                </button>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={currentEntry.hibernationNote || ''}
+              onChange={e => saveDailyEntry(selectedDate, { hibernationNote: e.target.value })}
+              placeholder="Optional note (e.g. nervous system recovery, sick day, full reset)..."
+              className="w-full bg-slate-950/90 border border-indigo-500/25 focus:border-indigo-400/60 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+            />
+          </div>
+        );
+      })()}
+
+      {(!currentEntry.isHibernationDay || showHeldPlan) && (
+        <>
       {caps.lowEnergyMode ? (
         <LowEnergyDayView selectedDate={selectedDate} />
       ) : (
@@ -726,6 +867,8 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
               onAction={handleAction}
             />
           )}
+        </>
+      )}
         </>
       )}
 

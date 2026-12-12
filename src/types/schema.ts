@@ -175,6 +175,8 @@ export interface DailyEntry {
   automaticTasksCompleted: boolean;
   automaticTaskList?: TaskItem[];
   daySpirit?: string; // Goal / Spirit of the day
+  isHibernationDay?: boolean; // Everything on hold today — classified as Rest in Weekly Matrix (excluded from missed)
+  hibernationNote?: string; // Optional reason/note for Hibernation Day
   planNotes: string; // e.g. Day priorities
   priorityItems?: DailyPriorityItem[];
   restBlocks?: ScheduledRestBlock[]; // LVL 0 / recovery scheduled rest blocks

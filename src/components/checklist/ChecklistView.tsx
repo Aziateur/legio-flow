@@ -138,7 +138,8 @@ function computeConsistency(
   selectedDate: string,
   selectedWeekId: string,
   trackingStartFloor: string,
-  weeklyPlans: Record<string, { id: string; startDate: string; endDate: string }>
+  weeklyPlans: Record<string, { id: string; startDate: string; endDate: string }>,
+  dailyEntries?: Record<string, { isHibernationDay?: boolean }>
 ): { pct: number; done: number; windowSize: number; unit: StreakUnit; completedCurrent: boolean } {
   const unit: StreakUnit =
     item.recurrence === 'daily'
@@ -179,7 +180,9 @@ function computeConsistency(
     let cursor = effectiveStart <= selectedDate ? effectiveStart : selectedDate;
     let guard = 0;
     while (cursor <= selectedDate && guard < 35) {
-      scopedKeys.push(cursor);
+      if (!dailyEntries?.[cursor]?.isHibernationDay || periods.has(cursor)) {
+        scopedKeys.push(cursor);
+      }
       const next = shiftDateStr(cursor, 1);
       if (next === cursor) break;
       cursor = next;
@@ -655,10 +658,13 @@ export const ChecklistView: React.FC = () => {
   const consistencyById = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeConsistency>>();
     for (const item of checklistItems) {
-      map.set(item.id, computeConsistency(item, selectedDate, selectedWeekId, trackingStartFloor, weeklyPlans));
+      map.set(
+        item.id,
+        computeConsistency(item, selectedDate, selectedWeekId, trackingStartFloor, weeklyPlans, dailyEntries)
+      );
     }
     return map;
-  }, [checklistItems, selectedDate, selectedWeekId, trackingStartFloor, weeklyPlans]);
+  }, [checklistItems, selectedDate, selectedWeekId, trackingStartFloor, weeklyPlans, dailyEntries]);
 
   const avgConsistencyPct = useMemo(() => {
     const scores: number[] = [];
