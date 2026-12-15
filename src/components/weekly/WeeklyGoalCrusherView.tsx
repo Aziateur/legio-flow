@@ -1571,6 +1571,66 @@ export const WeeklyGoalCrusherView: React.FC = () => {
                                                   </div>
                                                 );
                                               })}
+                                              {(pg.branches || []).map(branch => (
+                                                <div
+                                                  key={branch.id}
+                                                  className="ml-4 pl-3 border-l-2 border-cyan-500/35 space-y-1 py-0.5"
+                                                >
+                                                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-300/90">
+                                                    ⑂ {branch.title || 'Parallel Branch'}
+                                                  </div>
+                                                  {(branch.items || []).map((bItem, bIdx) => {
+                                                    const bAlready = isInThisWeek(bItem.text, {
+                                                      strategyGoalId: bItem.id
+                                                    });
+                                                    return (
+                                                      <div
+                                                        key={bItem.id}
+                                                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800/70"
+                                                      >
+                                                        <span
+                                                          className={`text-[11px] min-w-0 break-words ${
+                                                            bItem.completed
+                                                              ? 'line-through text-slate-500'
+                                                              : 'text-slate-300'
+                                                          }`}
+                                                        >
+                                                          {(branch.mode || 'steps') === 'steps' ? (
+                                                            <span className="font-mono text-cyan-400 mr-1">
+                                                              {bIdx + 1}.
+                                                            </span>
+                                                          ) : (
+                                                            '• '
+                                                          )}
+                                                          {bItem.text}
+                                                        </span>
+                                                        <button
+                                                          type="button"
+                                                          disabled={bAlready}
+                                                          onClick={() =>
+                                                            handlePullItemIntoWeek({
+                                                              text: bItem.text,
+                                                              completed: bItem.completed,
+                                                              sourceLabel: `${sp.title} · ${branch.title || pg.text.slice(0, 20)}`,
+                                                              strategyPlanId: sp.id,
+                                                              strategyStageId: st.id,
+                                                              strategyGoalId: bItem.id
+                                                            })
+                                                          }
+                                                          className={`shrink-0 inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg border text-[10px] font-bold transition-all ${
+                                                            bAlready
+                                                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 cursor-default'
+                                                              : 'bg-slate-900 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 active:scale-95'
+                                                          }`}
+                                                        >
+                                                          {!bAlready && <ArrowDownToLine className="w-2.5 h-2.5" />}
+                                                          <span>{bAlready ? `✓ In W${plan.weekNumber}` : `+ Pull`}</span>
+                                                        </button>
+                                                      </div>
+                                                    );
+                                                  })}
+                                                </div>
+                                              ))}
                                             </div>
                                           );
                                         })}

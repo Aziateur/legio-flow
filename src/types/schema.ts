@@ -403,12 +403,20 @@ export interface AllowanceItem {
 
 export type StrategySectionMode = 'actions' | 'steps' | 'notes';
 
+export interface StrategyStepBranch {
+  id: string;
+  title: string;              // e.g. "Enhancing the onboarding", "Classifying reactions", "Main process"
+  mode?: 'actions' | 'steps'; // Default 'steps' (1→2→3) or 'actions' (unordered)
+  items: StrategyProximalGoal[];
+}
+
 export interface StrategyProximalGoal {
   id: string;
   text: string;
   completed: boolean;
   note?: string; // Optional concise note/spec for this action or step
   subSteps?: StrategyProximalGoal[]; // Nested sub-actions / sub-steps as clarity grows
+  branches?: StrategyStepBranch[]; // Parallel branches running simultaneously inside this step & converging to the next step
 }
 
 export interface StrategyStage {

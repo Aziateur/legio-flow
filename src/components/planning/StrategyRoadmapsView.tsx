@@ -10,7 +10,8 @@ import {
   StrategyPlanPriority,
   StrategyProximalGoal,
   StrategySectionMode,
-  StrategyStage
+  StrategyStage,
+  StrategyStepBranch
 } from '../../types/schema';
 import { getQuarterKeyForDate } from '../../lib/macroAnalytics';
 import {
@@ -43,6 +44,7 @@ import {
   ArrowUp,
   ArrowDown,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   ArrowDownToLine,
   ShieldAlert,
@@ -50,6 +52,8 @@ import {
   Eye,
   Crosshair,
   FileText,
+  GitBranch,
+  GitMerge,
   List,
   ListOrdered,
   Sparkles,
@@ -61,6 +65,34 @@ import {
 } from 'lucide-react';
 
 const POSSIBLE_BOARD_ID = '__possible_roadmaps__';
+
+const BRANCH_ACCENTS = [
+  {
+    border: 'border-l-cyan-400/80',
+    badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+    num: 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35'
+  },
+  {
+    border: 'border-l-violet-400/80',
+    badge: 'bg-violet-500/15 text-violet-300 border-violet-500/35',
+    num: 'bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/35'
+  },
+  {
+    border: 'border-l-amber-400/80',
+    badge: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+    num: 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35'
+  },
+  {
+    border: 'border-l-emerald-400/80',
+    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+    num: 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
+  },
+  {
+    border: 'border-l-sky-400/80',
+    badge: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+    num: 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35'
+  }
+];
 
 const resolveSectionMode = (stage: StrategyStage): StrategySectionMode => {
   if (stage.mode) return stage.mode;
@@ -170,8 +202,11 @@ export const StrategyRoadmapsView: React.FC = () => {
 
   const [collapsedStageIds, setCollapsedStageIds] = useState<Record<string, boolean>>({});
   const [openDetailsStageIds, setOpenDetailsStageIds] = useState<Record<string, boolean>>({});
+  const [collapsedGoalIds, setCollapsedGoalIds] = useState<Record<string, boolean>>({});
+  const [collapsedBranchIds, setCollapsedBranchIds] = useState<Record<string, boolean>>({});
   const [goalDrafts, setGoalDrafts] = useState<Record<string, string>>({});
   const [subGoalDrafts, setSubGoalDrafts] = useState<Record<string, string>>({});
+  const [branchItemDrafts, setBranchItemDrafts] = useState<Record<string, string>>({});
   const [openSubDraftKey, setOpenSubDraftKey] = useState<Record<string, boolean>>({});
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [pullTargetWeekId, setPullTargetWeekId] = useState<string>('');
@@ -345,18 +380,39 @@ export const StrategyRoadmapsView: React.FC = () => {
   const handleDuplicatePlan = () => {
     if (!activePlan) return;
     const now = new Date().toISOString();
+    const base = Date.now();
     const copy: StrategyPlan = {
       ...activePlan,
-      id: `plan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `plan_${base}_${Math.random().toString(36).slice(2, 6)}`,
       title: `${activePlan.title} (Copy)`,
       createdAt: now,
       updatedAt: now,
       stages: activePlan.stages.map((s, idx) => ({
         ...s,
-        id: `stg_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        id: `stg_${base}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
         proximalGoals: s.proximalGoals.map((g, gi) => ({
           ...g,
-          id: `pg_${Date.now()}_${idx}_${gi}`
+          id: `pg_${base}_${idx}_${gi}`,
+          ...(g.subSteps
+            ? {
+                subSteps: g.subSteps.map((sub, si) => ({
+                  ...sub,
+                  id: `pgs_${base}_${idx}_${gi}_${si}`
+                }))
+              }
+            : {}),
+          ...(g.branches
+            ? {
+                branches: g.branches.map((br, bi) => ({
+                  ...br,
+                  id: `br_${base}_${idx}_${gi}_${bi}`,
+                  items: (br.items || []).map((item, ii) => ({
+                    ...item,
+                    id: `pgb_${base}_${idx}_${gi}_${bi}_${ii}`
+                  }))
+                }))
+              }
+            : {})
         }))
       }))
     };
@@ -505,7 +561,230 @@ export const StrategyRoadmapsView: React.FC = () => {
         g.id === goalId ? { ...g, subSteps: [...(g.subSteps || []), ...additions] } : g
       )
     });
+    setCollapsedGoalIds(prev => ({ ...prev, [goalId]: false }));
     setSubGoalDrafts(prev => ({ ...prev, [key]: '' }));
+  };
+
+  const handleAddParallelStep = (stageId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    const now = Date.now();
+    const draftTitle = (goalDrafts[stageId] || '').trim();
+    const newGoalId = `pg_${now}_${Math.random().toString(36).slice(2, 6)}`;
+    const newGoal: StrategyProximalGoal = {
+      id: newGoalId,
+      text: draftTitle || 'Parallel Workstreams',
+      completed: false,
+      branches: [
+        {
+          id: `br_${now}_0_${Math.random().toString(36).slice(2, 5)}`,
+          title: 'Branch 1',
+          mode: 'steps',
+          items: []
+        },
+        {
+          id: `br_${now}_1_${Math.random().toString(36).slice(2, 5)}`,
+          title: 'Branch 2',
+          mode: 'steps',
+          items: []
+        }
+      ]
+    };
+    updateStage(stageId, {
+      proximalGoals: [...stage.proximalGoals, newGoal]
+    });
+    setCollapsedGoalIds(prev => ({ ...prev, [newGoalId]: false }));
+    if (draftTitle) {
+      setGoalDrafts(prev => ({ ...prev, [stageId]: '' }));
+    }
+  };
+
+  const handleAddBranchToGoal = (stageId: string, goalId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    const now = Date.now();
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g => {
+        if (g.id !== goalId) return g;
+        const existing = g.branches || [];
+        if (existing.length === 0) {
+          const carriedItems = g.subSteps || [];
+          const nextBranches: StrategyStepBranch[] = [
+            {
+              id: `br_${now}_0_${Math.random().toString(36).slice(2, 5)}`,
+              title: carriedItems.length > 0 ? 'Main Track' : 'Branch 1',
+              mode: 'steps',
+              items: carriedItems
+            },
+            {
+              id: `br_${now}_1_${Math.random().toString(36).slice(2, 5)}`,
+              title: 'Branch 2',
+              mode: 'steps',
+              items: []
+            }
+          ];
+          return {
+            ...g,
+            subSteps: undefined,
+            branches: nextBranches
+          };
+        }
+        return {
+          ...g,
+          branches: [
+            ...existing,
+            {
+              id: `br_${now}_${existing.length}_${Math.random().toString(36).slice(2, 5)}`,
+              title: `Branch ${existing.length + 1}`,
+              mode: 'steps',
+              items: []
+            }
+          ]
+        };
+      })
+    });
+    setCollapsedGoalIds(prev => ({ ...prev, [goalId]: false }));
+  };
+
+  const handleUpdateBranch = (
+    stageId: string,
+    goalId: string,
+    branchId: string,
+    patch: Partial<StrategyStepBranch>
+  ) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g =>
+        g.id === goalId
+          ? {
+              ...g,
+              branches: (g.branches || []).map(br => (br.id === branchId ? { ...br, ...patch } : br))
+            }
+          : g
+      )
+    });
+  };
+
+  const handleMoveBranch = (stageId: string, goalId: string, branchIdx: number, delta: -1 | 1) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    const goal = stage?.proximalGoals.find(g => g.id === goalId);
+    if (!stage || !goal?.branches) return;
+    const target = branchIdx + delta;
+    if (target < 0 || target >= goal.branches.length) return;
+    const nextBranches = [...goal.branches];
+    const [moved] = nextBranches.splice(branchIdx, 1);
+    nextBranches.splice(target, 0, moved);
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g =>
+        g.id === goalId ? { ...g, branches: nextBranches } : g
+      )
+    });
+  };
+
+  const handleDeleteBranch = (stageId: string, goalId: string, branchId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g => {
+        if (g.id !== goalId) return g;
+        const remaining = (g.branches || []).filter(br => br.id !== branchId);
+        return {
+          ...g,
+          branches: remaining.length > 0 ? remaining : undefined
+        };
+      })
+    });
+  };
+
+  const handleAddItemsToBranch = (
+    stageId: string,
+    goalId: string,
+    branchId: string,
+    rawText: string
+  ) => {
+    if (!activePlan) return;
+    const lines = parseBulkLines(rawText);
+    if (lines.length === 0) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    const now = Date.now();
+    const additions: StrategyProximalGoal[] = lines.map((text, idx) => ({
+      id: `pgb_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      completed: false
+    }));
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g =>
+        g.id === goalId
+          ? {
+              ...g,
+              branches: (g.branches || []).map(br =>
+                br.id === branchId ? { ...br, items: [...(br.items || []), ...additions] } : br
+              )
+            }
+          : g
+      )
+    });
+    setCollapsedBranchIds(prev => ({ ...prev, [branchId]: false }));
+  };
+
+  const handleMoveBranchItem = (
+    stageId: string,
+    goalId: string,
+    branchId: string,
+    itemIdx: number,
+    delta: -1 | 1
+  ) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    const goal = stage?.proximalGoals.find(g => g.id === goalId);
+    const branch = goal?.branches?.find(b => b.id === branchId);
+    if (!stage || !branch) return;
+    const target = itemIdx + delta;
+    if (target < 0 || target >= branch.items.length) return;
+    const nextItems = [...branch.items];
+    const [moved] = nextItems.splice(itemIdx, 1);
+    nextItems.splice(target, 0, moved);
+    handleUpdateBranch(stageId, goalId, branchId, { items: nextItems });
+  };
+
+  const handleMoveBranchItemToSibling = (
+    stageId: string,
+    goalId: string,
+    fromBranchId: string,
+    itemId: string,
+    toBranchId: string
+  ) => {
+    if (!activePlan || fromBranchId === toBranchId) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    const goal = stage?.proximalGoals.find(g => g.id === goalId);
+    const fromBr = goal?.branches?.find(b => b.id === fromBranchId);
+    const item = fromBr?.items.find(i => i.id === itemId);
+    if (!stage || !goal?.branches || !item) return;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g =>
+        g.id === goalId
+          ? {
+              ...g,
+              branches: (g.branches || []).map(br => {
+                if (br.id === fromBranchId) {
+                  return { ...br, items: br.items.filter(i => i.id !== itemId) };
+                }
+                if (br.id === toBranchId) {
+                  return { ...br, items: [...br.items, item] };
+                }
+                return br;
+              })
+            }
+          : g
+      )
+    });
   };
 
   const handleConvertNotesToItems = (stageId: string, targetMode: 'actions' | 'steps') => {
@@ -702,10 +981,36 @@ export const StrategyRoadmapsView: React.FC = () => {
       if (stage.proximalGoals.length > 0) {
         stage.proximalGoals.forEach((g, gi) => {
           const prefix = mode === 'steps' ? `${gi + 1}.` : '-';
-          lines.push(`${prefix} [${g.completed ? 'x' : ' '}] ${g.text}`);
+          const branches = g.branches || [];
+          lines.push(
+            `${prefix} [${g.completed ? 'x' : ' '}] ${g.text}${
+              branches.length > 0 ? ` (${branches.length} parallel branches)` : ''
+            }`
+          );
           (g.subSteps || []).forEach(sub => {
             lines.push(`  - [${sub.completed ? 'x' : ' '}] ${sub.text}`);
           });
+          if (branches.length > 0) {
+            branches.forEach((br, bi) => {
+              const letter = String.fromCharCode(65 + (bi % 26));
+              const brMode = br.mode || 'steps';
+              lines.push(
+                `  - Branch ${letter}: ${br.title || 'Untitled Branch'} (${
+                  brMode === 'steps' ? 'Steps' : 'Actions'
+                })`
+              );
+              (br.items || []).forEach((item, ii) => {
+                const itemPrefix = brMode === 'steps' ? `${ii + 1}.` : '-';
+                lines.push(`    ${itemPrefix} [${item.completed ? 'x' : ' '}] ${item.text}`);
+              });
+            });
+            const nextStep = stage.proximalGoals[gi + 1];
+            lines.push(
+              `  - ↳ Converges → ${
+                nextStep ? `Step ${gi + 2}: ${nextStep.text}` : activePlan.targetOutcome?.trim() || 'Section Complete'
+              }`
+            );
+          }
         });
         lines.push('');
       }
@@ -2020,7 +2325,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                             <div className="space-y-3">
                               <p className="text-[11px] text-slate-500">
                                 {mode === 'steps'
-                                  ? 'Logical sequence (1 → 2 → 3) — no dates or timelines here. Pull any step into Quarter / Month / Week when you decide when to execute.'
+                                  ? 'Logical sequence (1 → 2 → 3) — no dates or timelines here. Fork any step into Parallel Branches with collapsible dropdowns that converge at the next step.'
                                   : 'Unrelated actions leading to the same outcome — order does not matter. Flip to Chronological Steps anytime as the path gets clearer.'}
                               </p>
 
@@ -2029,7 +2334,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                   No {mode === 'steps' ? 'steps' : 'actions'} yet — type one below or paste a multi-line list from paper.
                                 </div>
                               ) : (
-                                <div className="space-y-2">
+                                <div className={mode === 'steps' ? 'space-y-0' : 'space-y-2'}>
                                   {stage.proximalGoals.map((goal, gIdx) => {
                                     const inWeek = isGoalInActiveWeek(goal.text, goal.id);
                                     const inMonth = isGoalInActiveMonth(goal.text, goal.id);
@@ -2043,361 +2348,1026 @@ export const StrategyRoadmapsView: React.FC = () => {
                                     };
                                     const subKey = `${stage.id}:${goal.id}`;
                                     const subs = goal.subSteps || [];
+                                    const branches = goal.branches || [];
+                                    const hasBranches = branches.length > 0;
                                     const showSubInput = Boolean(openSubDraftKey[subKey]);
+                                    const hasDropdownContent = hasBranches || subs.length > 0 || showSubInput;
+                                    const isGoalCollapsed = Boolean(collapsedGoalIds[goal.id]);
+                                    const nextGoal = stage.proximalGoals[gIdx + 1];
+
+                                    const totalBranchItems = branches.reduce(
+                                      (acc, br) => acc + (br.items || []).length,
+                                      0
+                                    );
+                                    const doneBranchItems = branches.reduce(
+                                      (acc, br) => acc + (br.items || []).filter(i => i.completed).length,
+                                      0
+                                    );
+                                    const allBranchesDone =
+                                      hasBranches && totalBranchItems > 0 && doneBranchItems === totalBranchItems;
+                                    const doneSubs = subs.filter(s => s.completed).length;
 
                                     return (
-                                      <div
-                                        key={goal.id}
-                                        className={`rounded-2xl border transition-colors ${
-                                          goal.completed
-                                            ? 'bg-emerald-500/5 border-emerald-500/20'
-                                            : 'bg-slate-950/85 border-slate-800 hover:border-slate-700'
-                                        }`}
-                                      >
-                                        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
-                                          {/* Step Number Badge (steps mode) or Checkbox (actions mode) */}
-                                          {mode === 'steps' ? (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                updateStage(stage.id, {
-                                                  proximalGoals: stage.proximalGoals.map(g =>
-                                                    g.id === goal.id ? { ...g, completed: !g.completed } : g
-                                                  )
-                                                })
-                                              }
-                                              title={goal.completed ? 'Mark step incomplete' : 'Mark step done'}
-                                              className={`w-6 h-6 rounded-lg font-mono text-[11px] font-extrabold flex items-center justify-center shrink-0 transition-all ${
-                                                goal.completed
-                                                  ? 'bg-emerald-500 text-slate-950'
-                                                  : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35'
-                                              }`}
-                                            >
-                                              {goal.completed ? <Check className="w-3.5 h-3.5" /> : gIdx + 1}
-                                            </button>
-                                          ) : (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                updateStage(stage.id, {
-                                                  proximalGoals: stage.proximalGoals.map(g =>
-                                                    g.id === goal.id ? { ...g, completed: !g.completed } : g
-                                                  )
-                                                })
-                                              }
-                                              title={goal.completed ? 'Mark action incomplete' : 'Mark action done'}
-                                              className="shrink-0"
-                                            >
-                                              {goal.completed ? (
-                                                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                                              ) : (
-                                                <Circle className="w-4 h-4 text-slate-500 hover:text-amber-400" />
-                                              )}
-                                            </button>
-                                          )}
-
-                                          <input
-                                            type="text"
-                                            value={goal.text}
-                                            onChange={e =>
-                                              updateStage(stage.id, {
-                                                proximalGoals: stage.proximalGoals.map(g =>
-                                                  g.id === goal.id ? { ...g, text: e.target.value } : g
-                                                )
-                                              })
-                                            }
-                                            className={`flex-1 min-w-[160px] bg-transparent text-xs sm:text-sm focus:outline-none ${
-                                              goal.completed
-                                                ? 'line-through text-slate-500'
-                                                : 'text-slate-100 font-medium'
-                                            }`}
-                                          />
-
-                                          <div className="flex flex-wrap items-center gap-1 shrink-0">
-                                            {/* Reorder arrows */}
-                                            <button
-                                              type="button"
-                                              onClick={() => handleMoveGoalInStage(stage.id, gIdx, -1)}
-                                              disabled={gIdx === 0}
-                                              title="Move up"
-                                              className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                            >
-                                              <ArrowUp className="w-3 h-3" />
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleMoveGoalInStage(stage.id, gIdx, 1)}
-                                              disabled={gIdx === stage.proximalGoals.length - 1}
-                                              title="Move down"
-                                              className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                            >
-                                              <ArrowDown className="w-3 h-3" />
-                                            </button>
-
-                                            {/* Break down into sub-items */}
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setOpenSubDraftKey(prev => ({ ...prev, [subKey]: !prev[subKey] }))
-                                              }
-                                              title="Break this down into sub-actions / sub-steps"
-                                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                showSubInput || subs.length > 0
-                                                  ? 'bg-slate-800 text-slate-200 border-slate-700'
-                                                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
-                                              }`}
-                                            >
-                                              + Sub{subs.length > 0 ? ` (${subs.length})` : ''}
-                                            </button>
-
-                                            {/* Move to another section when 2+ sections exist */}
-                                            {otherSections.length > 0 && (
-                                              <select
-                                                value=""
-                                                onChange={e => {
-                                                  if (e.target.value) {
-                                                    handleMoveGoalToSection(stage.id, goal.id, e.target.value);
-                                                  }
-                                                }}
-                                                title="Move item to another section (e.g. from Action Cluster to Chronological Steps)"
-                                                className="rounded-md bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[82px]"
-                                              >
-                                                <option value="">Move →</option>
-                                                {otherSections.map(os => (
-                                                  <option key={os.id} value={os.id} className="bg-slate-950 text-slate-200">
-                                                    {os.title}
-                                                  </option>
-                                                ))}
-                                              </select>
-                                            )}
-
-                                            {/* Pull to Calendar Plans (Quarter / Month / Week) */}
-                                            <button
-                                              type="button"
-                                              onClick={() => handlePullGoalToQuarter(goal.text, goalLinks)}
-                                              title={
-                                                inQuarter
-                                                  ? `In ${activeQuarterKey} — open Quarterly Plan`
-                                                  : `Pull into ${activeQuarterKey} Quarterly Plan`
-                                              }
-                                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                inQuarter
-                                                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
-                                                  : 'bg-slate-900 text-cyan-400 border-slate-800 hover:border-cyan-500/40'
-                                              }`}
-                                            >
-                                              {inQuarter ? `✓ ${activeQuarterKey.slice(5)}` : `+ ${activeQuarterKey.slice(5)}`}
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => handlePullGoalToMonth(goal.text, goalLinks)}
-                                              title={
-                                                inMonth
-                                                  ? `In ${activeMonthKey} — open Monthly Plan`
-                                                  : `Pull into ${activeMonthKey} Monthly Plan`
-                                              }
-                                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                inMonth
-                                                  ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
-                                                  : 'bg-slate-900 text-purple-400 border-slate-800 hover:border-purple-500/40'
-                                              }`}
-                                            >
-                                              {inMonth ? '✓ Mo' : '+ Mo'}
-                                            </button>
-                                            {activeWeeklyPlan && (
+                                      <React.Fragment key={goal.id}>
+                                        <div
+                                          className={`rounded-2xl border transition-colors ${
+                                            goal.completed || allBranchesDone
+                                              ? 'bg-emerald-500/5 border-emerald-500/25'
+                                              : hasBranches
+                                              ? 'bg-slate-950/90 border-cyan-500/35 hover:border-cyan-500/50'
+                                              : 'bg-slate-950/85 border-slate-800 hover:border-slate-700'
+                                          }`}
+                                        >
+                                          <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+                                            {/* Step Number Badge (steps mode) or Checkbox (actions mode) */}
+                                            {mode === 'steps' ? (
                                               <button
                                                 type="button"
-                                                onClick={() => handlePullGoalToWeek(goal.text, goalLinks)}
-                                                title={
-                                                  inWeek
-                                                    ? `In Week ${activeWeeklyPlan.weekNumber} — open Weekly Plan`
-                                                    : `Pull into Week ${activeWeeklyPlan.weekNumber}`
+                                                onClick={() =>
+                                                  updateStage(stage.id, {
+                                                    proximalGoals: stage.proximalGoals.map(g =>
+                                                      g.id === goal.id ? { ...g, completed: !g.completed } : g
+                                                    )
+                                                  })
                                                 }
-                                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                  inWeek
-                                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                                                    : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                                                title={goal.completed ? 'Mark step incomplete' : 'Mark step done'}
+                                                className={`w-6 h-6 rounded-lg font-mono text-[11px] font-extrabold flex items-center justify-center shrink-0 transition-all ${
+                                                  goal.completed
+                                                    ? 'bg-emerald-500 text-slate-950'
+                                                    : hasBranches
+                                                    ? 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/50'
+                                                    : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35'
                                                 }`}
                                               >
-                                                {inWeek ? `✓ W${activeWeeklyPlan.weekNumber}` : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                {goal.completed ? <Check className="w-3.5 h-3.5" /> : gIdx + 1}
+                                              </button>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStage(stage.id, {
+                                                    proximalGoals: stage.proximalGoals.map(g =>
+                                                      g.id === goal.id ? { ...g, completed: !g.completed } : g
+                                                    )
+                                                  })
+                                                }
+                                                title={goal.completed ? 'Mark action incomplete' : 'Mark action done'}
+                                                className="shrink-0"
+                                              >
+                                                {goal.completed ? (
+                                                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                                                ) : (
+                                                  <Circle className="w-4 h-4 text-slate-500 hover:text-amber-400" />
+                                                )}
                                               </button>
                                             )}
 
-                                            <button
-                                              type="button"
-                                              onClick={() =>
+                                            {/* Collapsible Dropdown Chevron when step has sub-steps or parallel branches */}
+                                            {hasDropdownContent && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setCollapsedGoalIds(prev => ({
+                                                    ...prev,
+                                                    [goal.id]: !isGoalCollapsed
+                                                  }))
+                                                }
+                                                title={
+                                                  isGoalCollapsed
+                                                    ? 'Expand step dropdown'
+                                                    : 'Collapse step dropdown'
+                                                }
+                                                className="p-0.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-colors shrink-0"
+                                              >
+                                                {isGoalCollapsed ? (
+                                                  <ChevronRight className="w-4 h-4" />
+                                                ) : (
+                                                  <ChevronDown className="w-4 h-4" />
+                                                )}
+                                              </button>
+                                            )}
+
+                                            <input
+                                              type="text"
+                                              value={goal.text}
+                                              onChange={e =>
                                                 updateStage(stage.id, {
-                                                  proximalGoals: stage.proximalGoals.filter(g => g.id !== goal.id)
+                                                  proximalGoals: stage.proximalGoals.map(g =>
+                                                    g.id === goal.id ? { ...g, text: e.target.value } : g
+                                                  )
                                                 })
                                               }
-                                              title="Remove item"
-                                              className="p-1 rounded text-slate-500 hover:text-rose-400 transition-colors"
-                                            >
-                                              <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
-                                          </div>
-                                        </div>
+                                              placeholder={
+                                                hasBranches
+                                                  ? 'Parallel step title (e.g. Core V2 Upgrades)...'
+                                                  : mode === 'steps'
+                                                  ? `Step #${gIdx + 1}...`
+                                                  : 'Action...'
+                                              }
+                                              className={`flex-1 min-w-[150px] bg-transparent text-xs sm:text-sm focus:outline-none ${
+                                                goal.completed
+                                                  ? 'line-through text-slate-500'
+                                                  : 'text-slate-100 font-medium'
+                                              }`}
+                                            />
 
-                                        {/* Nested Sub-Actions / Sub-Steps */}
-                                        {(subs.length > 0 || showSubInput) && (
-                                          <div className="pl-9 pr-3 pb-2.5 pt-1 border-t border-slate-800/60 space-y-1.5">
-                                            {subs.map(sub => {
-                                              const subInWeek = isGoalInActiveWeek(sub.text, sub.id);
-                                              return (
-                                                <div
-                                                  key={sub.id}
-                                                  className="flex items-center gap-2 py-0.5 text-xs"
+                                            {/* Inline Dropdown Summary Pill */}
+                                            {hasBranches ? (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setCollapsedGoalIds(prev => ({
+                                                    ...prev,
+                                                    [goal.id]: !isGoalCollapsed
+                                                  }))
+                                                }
+                                                className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors shrink-0 ${
+                                                  allBranchesDone
+                                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                                    : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
+                                                }`}
+                                                title="Toggle parallel branches dropdown"
+                                              >
+                                                <GitBranch className="w-3 h-3" />
+                                                <span>
+                                                  {branches.length} parallel
+                                                  {totalBranchItems > 0
+                                                    ? ` · ${doneBranchItems}/${totalBranchItems}`
+                                                    : ''}
+                                                </span>
+                                              </button>
+                                            ) : subs.length > 0 ? (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setCollapsedGoalIds(prev => ({
+                                                    ...prev,
+                                                    [goal.id]: !isGoalCollapsed
+                                                  }))
+                                                }
+                                                className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors shrink-0 ${
+                                                  doneSubs === subs.length
+                                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                                    : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                                                }`}
+                                                title="Toggle sub-steps dropdown"
+                                              >
+                                                <span>
+                                                  {doneSubs}/{subs.length} sub
+                                                </span>
+                                              </button>
+                                            ) : null}
+
+                                            <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                              {/* Reorder arrows */}
+                                              <button
+                                                type="button"
+                                                onClick={() => handleMoveGoalInStage(stage.id, gIdx, -1)}
+                                                disabled={gIdx === 0}
+                                                title="Move up"
+                                                className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                              >
+                                                <ArrowUp className="w-3 h-3" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleMoveGoalInStage(stage.id, gIdx, 1)}
+                                                disabled={gIdx === stage.proximalGoals.length - 1}
+                                                title="Move down"
+                                                className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                              >
+                                                <ArrowDown className="w-3 h-3" />
+                                              </button>
+
+                                              {/* Break down into simple sub-steps (when not using parallel branches) */}
+                                              {!hasBranches && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setCollapsedGoalIds(prev => ({ ...prev, [goal.id]: false }));
+                                                    setOpenSubDraftKey(prev => ({
+                                                      ...prev,
+                                                      [subKey]: !prev[subKey]
+                                                    }));
+                                                  }}
+                                                  title="Break this down into simple sub-actions / sub-steps"
+                                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                    showSubInput || subs.length > 0
+                                                      ? 'bg-slate-800 text-slate-200 border-slate-700'
+                                                      : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                                                  }`}
                                                 >
-                                                  <CornerDownRight className="w-3 h-3 text-slate-600 shrink-0" />
+                                                  + Sub{subs.length > 0 ? ` (${subs.length})` : ''}
+                                                </button>
+                                              )}
+
+                                              {/* Fork into Parallel Branches (or add another branch) */}
+                                              <button
+                                                type="button"
+                                                onClick={() => handleAddBranchToGoal(stage.id, goal.id)}
+                                                title={
+                                                  hasBranches
+                                                    ? 'Add another parallel branch to this step'
+                                                    : 'Run parallel branches inside this step that converge at the next step'
+                                                }
+                                                className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                  hasBranches
+                                                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35 hover:bg-cyan-500/25'
+                                                    : 'bg-slate-900 text-cyan-400/90 border-slate-800 hover:border-cyan-500/40 hover:text-cyan-300'
+                                                }`}
+                                              >
+                                                <GitBranch className="w-2.5 h-2.5" />
+                                                <span>{hasBranches ? '+ Branch' : '+ Parallel'}</span>
+                                              </button>
+
+                                              {/* Move to another section when 2+ sections exist */}
+                                              {otherSections.length > 0 && (
+                                                <select
+                                                  value=""
+                                                  onChange={e => {
+                                                    if (e.target.value) {
+                                                      handleMoveGoalToSection(stage.id, goal.id, e.target.value);
+                                                    }
+                                                  }}
+                                                  title="Move item to another section (e.g. from Action Cluster to Chronological Steps)"
+                                                  className="rounded-md bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[82px]"
+                                                >
+                                                  <option value="">Move →</option>
+                                                  {otherSections.map(os => (
+                                                    <option key={os.id} value={os.id} className="bg-slate-950 text-slate-200">
+                                                      {os.title}
+                                                    </option>
+                                                  ))}
+                                                </select>
+                                              )}
+
+                                              {/* Pull to Calendar Plans (Quarter / Month / Week) */}
+                                              <button
+                                                type="button"
+                                                onClick={() => handlePullGoalToQuarter(goal.text, goalLinks)}
+                                                title={
+                                                  inQuarter
+                                                    ? `In ${activeQuarterKey} — open Quarterly Plan`
+                                                    : `Pull into ${activeQuarterKey} Quarterly Plan`
+                                                }
+                                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                  inQuarter
+                                                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
+                                                    : 'bg-slate-900 text-cyan-400 border-slate-800 hover:border-cyan-500/40'
+                                                }`}
+                                              >
+                                                {inQuarter ? `✓ ${activeQuarterKey.slice(5)}` : `+ ${activeQuarterKey.slice(5)}`}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handlePullGoalToMonth(goal.text, goalLinks)}
+                                                title={
+                                                  inMonth
+                                                    ? `In ${activeMonthKey} — open Monthly Plan`
+                                                    : `Pull into ${activeMonthKey} Monthly Plan`
+                                                }
+                                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                  inMonth
+                                                    ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
+                                                    : 'bg-slate-900 text-purple-400 border-slate-800 hover:border-purple-500/40'
+                                                }`}
+                                              >
+                                                {inMonth ? '✓ Mo' : '+ Mo'}
+                                              </button>
+                                              {activeWeeklyPlan && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handlePullGoalToWeek(goal.text, goalLinks)}
+                                                  title={
+                                                    inWeek
+                                                      ? `In Week ${activeWeeklyPlan.weekNumber} — open Weekly Plan`
+                                                      : `Pull into Week ${activeWeeklyPlan.weekNumber}`
+                                                  }
+                                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                    inWeek
+                                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                                                      : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                                                  }`}
+                                                >
+                                                  {inWeek ? `✓ W${activeWeeklyPlan.weekNumber}` : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                </button>
+                                              )}
+
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  updateStage(stage.id, {
+                                                    proximalGoals: stage.proximalGoals.filter(g => g.id !== goal.id)
+                                                  })
+                                                }
+                                                title="Remove item"
+                                                className="p-1 rounded text-slate-500 hover:text-rose-400 transition-colors"
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </button>
+                                            </div>
+                                          </div>
+
+                                          {/* Parallel Branches Dropdown Container */}
+                                          {hasBranches && !isGoalCollapsed && (
+                                            <div className="px-3 sm:px-4 pb-3.5 pt-2.5 border-t border-slate-800/70 bg-slate-950/60 space-y-2.5">
+                                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-cyan-400">
+                                                  <GitBranch className="w-3.5 h-3.5" />
+                                                  <span>
+                                                    Parallel Branches · {branches.length} running in parallel
+                                                  </span>
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
                                                   <button
                                                     type="button"
-                                                    onClick={() =>
-                                                      updateStage(stage.id, {
-                                                        proximalGoals: stage.proximalGoals.map(g =>
-                                                          g.id === goal.id
-                                                            ? {
-                                                                ...g,
-                                                                subSteps: (g.subSteps || []).map(s =>
-                                                                  s.id === sub.id
-                                                                    ? { ...s, completed: !s.completed }
-                                                                    : s
-                                                                )
-                                                              }
-                                                            : g
-                                                        )
-                                                      })
-                                                    }
-                                                    className="shrink-0"
+                                                    onClick={() => {
+                                                      const allBrCollapsed = branches.every(
+                                                        b => Boolean(collapsedBranchIds[b.id])
+                                                      );
+                                                      const patch: Record<string, boolean> = {};
+                                                      branches.forEach(b => {
+                                                        patch[b.id] = !allBrCollapsed;
+                                                      });
+                                                      setCollapsedBranchIds(prev => ({ ...prev, ...patch }));
+                                                    }}
+                                                    className="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-[10px] font-bold"
                                                   >
-                                                    {sub.completed ? (
-                                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                                    ) : (
-                                                      <Circle className="w-3.5 h-3.5 text-slate-500 hover:text-amber-400" />
-                                                    )}
+                                                    {branches.every(b => Boolean(collapsedBranchIds[b.id]))
+                                                      ? 'Expand all'
+                                                      : 'Collapse all'}
                                                   </button>
-                                                  <input
-                                                    type="text"
-                                                    value={sub.text}
-                                                    onChange={e =>
-                                                      updateStage(stage.id, {
-                                                        proximalGoals: stage.proximalGoals.map(g =>
-                                                          g.id === goal.id
-                                                            ? {
-                                                                ...g,
-                                                                subSteps: (g.subSteps || []).map(s =>
-                                                                  s.id === sub.id
-                                                                    ? { ...s, text: e.target.value }
-                                                                    : s
-                                                                )
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleAddBranchToGoal(stage.id, goal.id)}
+                                                    className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-[10px] font-bold"
+                                                  >
+                                                    <Plus className="w-3 h-3" />
+                                                    <span>Add Branch</span>
+                                                  </button>
+                                                </div>
+                                              </div>
+
+                                              {/* Vertical Parallel Rail holding collapsible Branch Dropdowns */}
+                                              <div className="pl-3 sm:pl-4 border-l-2 border-cyan-500/35 space-y-2">
+                                                {branches.map((branch, bIdx) => {
+                                                  const accent = BRANCH_ACCENTS[bIdx % BRANCH_ACCENTS.length];
+                                                  const letter = String.fromCharCode(65 + (bIdx % 26));
+                                                  const brMode = branch.mode || 'steps';
+                                                  const brItems = branch.items || [];
+                                                  const brDone = brItems.filter(i => i.completed).length;
+                                                  const brAllDone = brItems.length > 0 && brDone === brItems.length;
+                                                  const brCollapsed = Boolean(collapsedBranchIds[branch.id]);
+                                                  const draftKey = `${stage.id}:${goal.id}:${branch.id}`;
+                                                  const siblingBranches = branches.filter(
+                                                    sb => sb.id !== branch.id
+                                                  );
+
+                                                  return (
+                                                    <div
+                                                      key={branch.id}
+                                                      className={`rounded-xl border border-slate-800 border-l-4 ${accent.border} bg-slate-900/80 overflow-hidden`}
+                                                    >
+                                                      {/* Branch Dropdown Header */}
+                                                      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-900/95">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            setCollapsedBranchIds(prev => ({
+                                                              ...prev,
+                                                              [branch.id]: !brCollapsed
+                                                            }))
+                                                          }
+                                                          title={
+                                                            brCollapsed
+                                                              ? 'Expand branch sub-steps'
+                                                              : 'Collapse branch sub-steps'
+                                                          }
+                                                          className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors shrink-0"
+                                                        >
+                                                          {brCollapsed ? (
+                                                            <ChevronRight className="w-3.5 h-3.5" />
+                                                          ) : (
+                                                            <ChevronDown className="w-3.5 h-3.5" />
+                                                          )}
+                                                        </button>
+
+                                                        <span
+                                                          className={`px-1.5 py-0.5 rounded-md border font-mono text-[10px] font-extrabold shrink-0 ${
+                                                            brAllDone
+                                                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                                              : accent.badge
+                                                          }`}
+                                                        >
+                                                          {letter}
+                                                        </span>
+
+                                                        <input
+                                                          type="text"
+                                                          value={branch.title}
+                                                          onChange={e =>
+                                                            handleUpdateBranch(stage.id, goal.id, branch.id, {
+                                                              title: e.target.value
+                                                            })
+                                                          }
+                                                          placeholder="Branch name (e.g. Enhancing onboarding, Classifying reactions)..."
+                                                          className="flex-1 min-w-[140px] bg-transparent text-xs font-bold text-slate-100 placeholder-slate-600 focus:outline-none focus:bg-slate-950/70 rounded px-1.5 py-0.5"
+                                                        />
+
+                                                        <span
+                                                          className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                                                            brAllDone
+                                                              ? 'bg-emerald-500/15 text-emerald-300'
+                                                              : 'bg-slate-950 text-slate-400'
+                                                          }`}
+                                                        >
+                                                          {brDone}/{brItems.length}
+                                                        </span>
+
+                                                        {/* Per-Branch Mode Toggle: Steps ⇄ Actions */}
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            handleUpdateBranch(stage.id, goal.id, branch.id, {
+                                                              mode: brMode === 'steps' ? 'actions' : 'steps'
+                                                            })
+                                                          }
+                                                          title="Toggle this branch between chronological sub-steps (1→2→3) and unordered actions"
+                                                          className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 transition-colors ${
+                                                            brMode === 'steps'
+                                                              ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
+                                                              : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                                                          }`}
+                                                        >
+                                                          {brMode === 'steps' ? (
+                                                            <ListOrdered className="w-2.5 h-2.5" />
+                                                          ) : (
+                                                            <List className="w-2.5 h-2.5" />
+                                                          )}
+                                                          <span>{brMode === 'steps' ? 'Steps' : 'Actions'}</span>
+                                                        </button>
+
+                                                        <div className="flex items-center gap-0.5 shrink-0">
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              handleMoveBranch(stage.id, goal.id, bIdx, -1)
+                                                            }
+                                                            disabled={bIdx === 0}
+                                                            title="Move branch up"
+                                                            className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                                          >
+                                                            <ArrowUp className="w-3 h-3" />
+                                                          </button>
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              handleMoveBranch(stage.id, goal.id, bIdx, 1)
+                                                            }
+                                                            disabled={bIdx === branches.length - 1}
+                                                            title="Move branch down"
+                                                            className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                                          >
+                                                            <ArrowDown className="w-3 h-3" />
+                                                          </button>
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              handleDeleteBranch(stage.id, goal.id, branch.id)
+                                                            }
+                                                            title="Delete branch"
+                                                            className="p-1 rounded text-slate-500 hover:text-rose-400"
+                                                          >
+                                                            <Trash2 className="w-3 h-3" />
+                                                          </button>
+                                                        </div>
+                                                      </div>
+
+                                                      {/* Branch Dropdown Body */}
+                                                      {!brCollapsed && (
+                                                        <div className="px-3 pb-2.5 pt-2 border-t border-slate-800/70 space-y-1.5 bg-slate-950/45">
+                                                          {brItems.length === 0 ? (
+                                                            <div className="text-[11px] text-slate-500 italic py-1 px-1">
+                                                              No {brMode === 'steps' ? 'sub-steps' : 'actions'} in this branch yet — add or paste lines below.
+                                                            </div>
+                                                          ) : (
+                                                            brItems.map((bItem, biIdx) => {
+                                                              const bInWeek = isGoalInActiveWeek(
+                                                                bItem.text,
+                                                                bItem.id
+                                                              );
+                                                              const bInMonth = isGoalInActiveMonth(
+                                                                bItem.text,
+                                                                bItem.id
+                                                              );
+                                                              const bInQuarter = isGoalInActiveQuarter(
+                                                                bItem.text,
+                                                                bItem.id
+                                                              );
+                                                              const bItemLinks = {
+                                                                strategyPlanId: activePlan.id,
+                                                                strategyStageId: stage.id,
+                                                                strategyGoalId: bItem.id,
+                                                                sourceLabel: `${activePlan.title} · ${
+                                                                  branch.title || goal.text.slice(0, 20)
+                                                                }`,
+                                                                completed: bItem.completed
+                                                              };
+
+                                                              return (
+                                                                <div
+                                                                  key={bItem.id}
+                                                                  className="flex flex-wrap items-center gap-1.5 py-1 px-2 rounded-lg bg-slate-950/75 border border-slate-800/70 hover:border-slate-700/80 text-xs"
+                                                                >
+                                                                  {brMode === 'steps' ? (
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        handleUpdateBranch(
+                                                                          stage.id,
+                                                                          goal.id,
+                                                                          branch.id,
+                                                                          {
+                                                                            items: brItems.map(it =>
+                                                                              it.id === bItem.id
+                                                                                ? {
+                                                                                    ...it,
+                                                                                    completed: !it.completed
+                                                                                  }
+                                                                                : it
+                                                                            )
+                                                                          }
+                                                                        )
+                                                                      }
+                                                                      className={`w-5 h-5 rounded-md font-mono text-[10px] font-extrabold flex items-center justify-center shrink-0 transition-all ${
+                                                                        bItem.completed
+                                                                          ? 'bg-emerald-500 text-slate-950'
+                                                                          : accent.num
+                                                                      }`}
+                                                                    >
+                                                                      {bItem.completed ? (
+                                                                        <Check className="w-3 h-3" />
+                                                                      ) : (
+                                                                        biIdx + 1
+                                                                      )}
+                                                                    </button>
+                                                                  ) : (
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        handleUpdateBranch(
+                                                                          stage.id,
+                                                                          goal.id,
+                                                                          branch.id,
+                                                                          {
+                                                                            items: brItems.map(it =>
+                                                                              it.id === bItem.id
+                                                                                ? {
+                                                                                    ...it,
+                                                                                    completed: !it.completed
+                                                                                  }
+                                                                                : it
+                                                                            )
+                                                                          }
+                                                                        )
+                                                                      }
+                                                                      className="shrink-0"
+                                                                    >
+                                                                      {bItem.completed ? (
+                                                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                                                      ) : (
+                                                                        <Circle className="w-3.5 h-3.5 text-slate-500 hover:text-amber-400" />
+                                                                      )}
+                                                                    </button>
+                                                                  )}
+
+                                                                  <input
+                                                                    type="text"
+                                                                    value={bItem.text}
+                                                                    onChange={e =>
+                                                                      handleUpdateBranch(
+                                                                        stage.id,
+                                                                        goal.id,
+                                                                        branch.id,
+                                                                        {
+                                                                          items: brItems.map(it =>
+                                                                            it.id === bItem.id
+                                                                              ? { ...it, text: e.target.value }
+                                                                              : it
+                                                                          )
+                                                                        }
+                                                                      )
+                                                                    }
+                                                                    className={`flex-1 min-w-[130px] bg-transparent text-xs focus:outline-none ${
+                                                                      bItem.completed
+                                                                        ? 'line-through text-slate-500'
+                                                                        : 'text-slate-200'
+                                                                    }`}
+                                                                  />
+
+                                                                  <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        handleMoveBranchItem(
+                                                                          stage.id,
+                                                                          goal.id,
+                                                                          branch.id,
+                                                                          biIdx,
+                                                                          -1
+                                                                        )
+                                                                      }
+                                                                      disabled={biIdx === 0}
+                                                                      title="Move up"
+                                                                      className="p-0.5 text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                                                    >
+                                                                      <ArrowUp className="w-3 h-3" />
+                                                                    </button>
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        handleMoveBranchItem(
+                                                                          stage.id,
+                                                                          goal.id,
+                                                                          branch.id,
+                                                                          biIdx,
+                                                                          1
+                                                                        )
+                                                                      }
+                                                                      disabled={biIdx === brItems.length - 1}
+                                                                      title="Move down"
+                                                                      className="p-0.5 text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                                                    >
+                                                                      <ArrowDown className="w-3 h-3" />
+                                                                    </button>
+
+                                                                    {siblingBranches.length > 0 && (
+                                                                      <select
+                                                                        value=""
+                                                                        onChange={e => {
+                                                                          if (e.target.value) {
+                                                                            handleMoveBranchItemToSibling(
+                                                                              stage.id,
+                                                                              goal.id,
+                                                                              branch.id,
+                                                                              bItem.id,
+                                                                              e.target.value
+                                                                            );
+                                                                          }
+                                                                        }}
+                                                                        title="Move to another parallel branch"
+                                                                        className="rounded bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[74px]"
+                                                                      >
+                                                                        <option value="">Branch →</option>
+                                                                        {siblingBranches.map(sb => (
+                                                                          <option
+                                                                            key={sb.id}
+                                                                            value={sb.id}
+                                                                            className="bg-slate-950 text-slate-200"
+                                                                          >
+                                                                            {sb.title || 'Untitled'}
+                                                                          </option>
+                                                                        ))}
+                                                                      </select>
+                                                                    )}
+
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        handlePullGoalToQuarter(
+                                                                          bItem.text,
+                                                                          bItemLinks
+                                                                        )
+                                                                      }
+                                                                      className={`px-1 py-0.5 rounded text-[10px] font-bold border ${
+                                                                        bInQuarter
+                                                                          ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
+                                                                          : 'bg-slate-900 text-cyan-400 border-slate-800 hover:border-cyan-500/40'
+                                                                      }`}
+                                                                    >
+                                                                      {bInQuarter
+                                                                        ? `✓ ${activeQuarterKey.slice(5)}`
+                                                                        : `+ ${activeQuarterKey.slice(5)}`}
+                                                                    </button>
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        handlePullGoalToMonth(
+                                                                          bItem.text,
+                                                                          bItemLinks
+                                                                        )
+                                                                      }
+                                                                      className={`px-1 py-0.5 rounded text-[10px] font-bold border ${
+                                                                        bInMonth
+                                                                          ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
+                                                                          : 'bg-slate-900 text-purple-400 border-slate-800 hover:border-purple-500/40'
+                                                                      }`}
+                                                                    >
+                                                                      {bInMonth ? '✓ Mo' : '+ Mo'}
+                                                                    </button>
+                                                                    {activeWeeklyPlan && (
+                                                                      <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                          handlePullGoalToWeek(
+                                                                            bItem.text,
+                                                                            bItemLinks
+                                                                          )
+                                                                        }
+                                                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                                                          bInWeek
+                                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                                                                            : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                                                                        }`}
+                                                                      >
+                                                                        {bInWeek
+                                                                          ? `✓ W${activeWeeklyPlan.weekNumber}`
+                                                                          : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                                      </button>
+                                                                    )}
+
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        handleUpdateBranch(
+                                                                          stage.id,
+                                                                          goal.id,
+                                                                          branch.id,
+                                                                          {
+                                                                            items: brItems.filter(
+                                                                              it => it.id !== bItem.id
+                                                                            )
+                                                                          }
+                                                                        )
+                                                                      }
+                                                                      title="Remove sub-step"
+                                                                      className="p-0.5 text-slate-600 hover:text-rose-400"
+                                                                    >
+                                                                      <Trash2 className="w-3 h-3" />
+                                                                    </button>
+                                                                  </div>
+                                                                </div>
+                                                              );
+                                                            })
+                                                          )}
+
+                                                          {/* Quick-add inside branch (supports multi-line paste) */}
+                                                          <form
+                                                            onSubmit={e => {
+                                                              e.preventDefault();
+                                                              const raw = branchItemDrafts[draftKey] || '';
+                                                              if (!raw.trim()) return;
+                                                              handleAddItemsToBranch(
+                                                                stage.id,
+                                                                goal.id,
+                                                                branch.id,
+                                                                raw
+                                                              );
+                                                              setBranchItemDrafts(prev => ({
+                                                                ...prev,
+                                                                [draftKey]: ''
+                                                              }));
+                                                            }}
+                                                            className="flex items-center gap-1.5 pt-1"
+                                                          >
+                                                            <input
+                                                              type="text"
+                                                              value={branchItemDrafts[draftKey] || ''}
+                                                              onChange={e =>
+                                                                setBranchItemDrafts(prev => ({
+                                                                  ...prev,
+                                                                  [draftKey]: e.target.value
+                                                                }))
                                                               }
-                                                            : g
-                                                        )
-                                                      })
-                                                    }
-                                                    className={`flex-1 min-w-0 bg-transparent text-xs focus:outline-none ${
-                                                      sub.completed
-                                                        ? 'line-through text-slate-500'
-                                                        : 'text-slate-300'
-                                                    }`}
-                                                  />
-                                                  {activeWeeklyPlan && (
+                                                              onPaste={e => {
+                                                                const pasted = e.clipboardData.getData('text');
+                                                                if (pasted.includes('\n')) {
+                                                                  e.preventDefault();
+                                                                  handleAddItemsToBranch(
+                                                                    stage.id,
+                                                                    goal.id,
+                                                                    branch.id,
+                                                                    pasted
+                                                                  );
+                                                                }
+                                                              }}
+                                                              placeholder={
+                                                                brMode === 'steps'
+                                                                  ? `Add sub-step #${brItems.length + 1} to "${
+                                                                      branch.title || `Branch ${letter}`
+                                                                    }" (or paste lines)...`
+                                                                  : `Add action to "${
+                                                                      branch.title || `Branch ${letter}`
+                                                                    }" (or paste lines)...`
+                                                              }
+                                                              className="flex-1 bg-slate-900 border border-slate-800 focus:border-cyan-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
+                                                            />
+                                                            <button
+                                                              type="submit"
+                                                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold shrink-0"
+                                                            >
+                                                              Add
+                                                            </button>
+                                                          </form>
+                                                        </div>
+                                                      )}
+                                                    </div>
+                                                  );
+                                                })}
+                                              </div>
+
+                                              {/* Convergence Point Footer */}
+                                              <div
+                                                className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl border text-[11px] font-bold ${
+                                                  allBranchesDone
+                                                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                                    : 'bg-slate-900/90 border-slate-800 text-slate-400'
+                                                }`}
+                                              >
+                                                <GitMerge className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+                                                <span className="truncate">
+                                                  All {branches.length} parallel branches converge →{' '}
+                                                  <span className="text-slate-200">
+                                                    {nextGoal
+                                                      ? `Step ${gIdx + 2}: ${nextGoal.text || 'Next step'}`
+                                                      : activePlan.targetOutcome?.trim() || 'Section Complete'}
+                                                  </span>
+                                                </span>
+                                              </div>
+                                            </div>
+                                          )}
+
+                                          {/* Simple Nested Sub-Actions / Sub-Steps (collapsible dropdown) */}
+                                          {!hasBranches && (subs.length > 0 || showSubInput) && !isGoalCollapsed && (
+                                            <div className="pl-9 pr-3 pb-2.5 pt-1 border-t border-slate-800/60 space-y-1.5">
+                                              {subs.map(sub => {
+                                                const subInWeek = isGoalInActiveWeek(sub.text, sub.id);
+                                                return (
+                                                  <div
+                                                    key={sub.id}
+                                                    className="flex items-center gap-2 py-0.5 text-xs"
+                                                  >
+                                                    <CornerDownRight className="w-3 h-3 text-slate-600 shrink-0" />
                                                     <button
                                                       type="button"
                                                       onClick={() =>
-                                                        handlePullGoalToWeek(sub.text, {
-                                                          strategyPlanId: activePlan.id,
-                                                          strategyStageId: stage.id,
-                                                          strategyGoalId: sub.id,
-                                                          sourceLabel: `${activePlan.title} · ${goal.text.slice(0, 24)}`,
-                                                          completed: sub.completed
-                                                        })
-                                                      }
-                                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
-                                                        subInWeek
-                                                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                                                          : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
-                                                      }`}
-                                                    >
-                                                      {subInWeek
-                                                        ? `✓ W${activeWeeklyPlan.weekNumber}`
-                                                        : `+ W${activeWeeklyPlan.weekNumber}`}
-                                                    </button>
-                                                  )}
-                                                  <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                      updateStage(stage.id, {
-                                                        proximalGoals: stage.proximalGoals.map(g =>
-                                                          g.id === goal.id
-                                                            ? {
-                                                                ...g,
-                                                                subSteps: (g.subSteps || []).filter(
-                                                                  s => s.id !== sub.id
-                                                                )
-                                                              }
-                                                            : g
-                                                        )
-                                                      })
-                                                    }
-                                                    className="p-0.5 text-slate-600 hover:text-rose-400 shrink-0"
-                                                    title="Remove sub-step"
-                                                  >
-                                                    <Trash2 className="w-3 h-3" />
-                                                  </button>
-                                                </div>
-                                              );
-                                            })}
-
-                                            {showSubInput && (
-                                              <form
-                                                onSubmit={e => handleAddSubStep(stage.id, goal.id, e)}
-                                                className="flex items-center gap-1.5 pt-1"
-                                              >
-                                                <input
-                                                  type="text"
-                                                  value={subGoalDrafts[subKey] || ''}
-                                                  onChange={e =>
-                                                    setSubGoalDrafts(prev => ({
-                                                      ...prev,
-                                                      [subKey]: e.target.value
-                                                    }))
-                                                  }
-                                                  onPaste={e => {
-                                                    const pasted = e.clipboardData.getData('text');
-                                                    if (pasted.includes('\n')) {
-                                                      e.preventDefault();
-                                                      const items = parseBulkLines(pasted);
-                                                      if (items.length > 0) {
-                                                        const now = Date.now();
-                                                        const additions = items.map((text, sIdx) => ({
-                                                          id: `pgs_${now}_${sIdx}_${Math.random().toString(36).slice(2, 6)}`,
-                                                          text,
-                                                          completed: false
-                                                        }));
                                                         updateStage(stage.id, {
                                                           proximalGoals: stage.proximalGoals.map(g =>
                                                             g.id === goal.id
-                                                              ? { ...g, subSteps: [...(g.subSteps || []), ...additions] }
+                                                              ? {
+                                                                  ...g,
+                                                                  subSteps: (g.subSteps || []).map(s =>
+                                                                    s.id === sub.id
+                                                                      ? { ...s, completed: !s.completed }
+                                                                      : s
+                                                                  )
+                                                                }
                                                               : g
                                                           )
-                                                        });
+                                                        })
                                                       }
-                                                    }
-                                                  }}
-                                                  placeholder="Add sub-action / sub-step (Enter or paste multiple lines)..."
-                                                  className="flex-1 bg-slate-900 border border-slate-800 focus:border-amber-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
-                                                />
-                                                <button
-                                                  type="submit"
-                                                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold"
+                                                      className="shrink-0"
+                                                    >
+                                                      {sub.completed ? (
+                                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                                      ) : (
+                                                        <Circle className="w-3.5 h-3.5 text-slate-500 hover:text-amber-400" />
+                                                      )}
+                                                    </button>
+                                                    <input
+                                                      type="text"
+                                                      value={sub.text}
+                                                      onChange={e =>
+                                                        updateStage(stage.id, {
+                                                          proximalGoals: stage.proximalGoals.map(g =>
+                                                            g.id === goal.id
+                                                              ? {
+                                                                  ...g,
+                                                                  subSteps: (g.subSteps || []).map(s =>
+                                                                    s.id === sub.id
+                                                                      ? { ...s, text: e.target.value }
+                                                                      : s
+                                                                  )
+                                                                }
+                                                              : g
+                                                          )
+                                                        })
+                                                      }
+                                                      className={`flex-1 min-w-0 bg-transparent text-xs focus:outline-none ${
+                                                        sub.completed
+                                                          ? 'line-through text-slate-500'
+                                                          : 'text-slate-300'
+                                                      }`}
+                                                    />
+                                                    {activeWeeklyPlan && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          handlePullGoalToWeek(sub.text, {
+                                                            strategyPlanId: activePlan.id,
+                                                            strategyStageId: stage.id,
+                                                            strategyGoalId: sub.id,
+                                                            sourceLabel: `${activePlan.title} · ${goal.text.slice(0, 24)}`,
+                                                            completed: sub.completed
+                                                          })
+                                                        }
+                                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
+                                                          subInWeek
+                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                                                            : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                                                        }`}
+                                                      >
+                                                        {subInWeek
+                                                          ? `✓ W${activeWeeklyPlan.weekNumber}`
+                                                          : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                      </button>
+                                                    )}
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        updateStage(stage.id, {
+                                                          proximalGoals: stage.proximalGoals.map(g =>
+                                                            g.id === goal.id
+                                                              ? {
+                                                                  ...g,
+                                                                  subSteps: (g.subSteps || []).filter(
+                                                                    s => s.id !== sub.id
+                                                                  )
+                                                                }
+                                                              : g
+                                                          )
+                                                        })
+                                                      }
+                                                      className="p-0.5 text-slate-600 hover:text-rose-400 shrink-0"
+                                                      title="Remove sub-step"
+                                                    >
+                                                      <Trash2 className="w-3 h-3" />
+                                                    </button>
+                                                  </div>
+                                                );
+                                              })}
+
+                                              {showSubInput && (
+                                                <form
+                                                  onSubmit={e => handleAddSubStep(stage.id, goal.id, e)}
+                                                  className="flex items-center gap-1.5 pt-1"
                                                 >
-                                                  Add
-                                                </button>
-                                              </form>
-                                            )}
+                                                  <input
+                                                    type="text"
+                                                    value={subGoalDrafts[subKey] || ''}
+                                                    onChange={e =>
+                                                      setSubGoalDrafts(prev => ({
+                                                        ...prev,
+                                                        [subKey]: e.target.value
+                                                      }))
+                                                    }
+                                                    onPaste={e => {
+                                                      const pasted = e.clipboardData.getData('text');
+                                                      if (pasted.includes('\n')) {
+                                                        e.preventDefault();
+                                                        const items = parseBulkLines(pasted);
+                                                        if (items.length > 0) {
+                                                          const now = Date.now();
+                                                          const additions = items.map((text, sIdx) => ({
+                                                            id: `pgs_${now}_${sIdx}_${Math.random().toString(36).slice(2, 6)}`,
+                                                            text,
+                                                            completed: false
+                                                          }));
+                                                          updateStage(stage.id, {
+                                                            proximalGoals: stage.proximalGoals.map(g =>
+                                                              g.id === goal.id
+                                                                ? { ...g, subSteps: [...(g.subSteps || []), ...additions] }
+                                                                : g
+                                                            )
+                                                          });
+                                                        }
+                                                      }
+                                                    }}
+                                                    placeholder="Add sub-action / sub-step (Enter or paste multiple lines)..."
+                                                    className="flex-1 bg-slate-900 border border-slate-800 focus:border-amber-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
+                                                  />
+                                                  <button
+                                                    type="submit"
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold"
+                                                  >
+                                                    Add
+                                                  </button>
+                                                </form>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        {/* Chronological Flow Connector between steps */}
+                                        {mode === 'steps' && gIdx < stage.proximalGoals.length - 1 && (
+                                          <div className="flex items-center pl-5 py-1">
+                                            <div className="flex flex-col items-center">
+                                              <div className="w-0.5 h-2.5 bg-cyan-500/35" />
+                                              <ArrowDown className="w-3 h-3 text-cyan-500/60 -mt-0.5" />
+                                            </div>
                                           </div>
                                         )}
-                                      </div>
+                                      </React.Fragment>
                                     );
                                   })}
                                 </div>
@@ -2406,7 +3376,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                               {/* Quick Add (Supports typing 1 item OR pasting multi-line paper list!) */}
                               <form
                                 onSubmit={e => handleAddProximalGoal(stage.id, e)}
-                                className="flex items-center gap-2 pt-1"
+                                className="flex flex-wrap items-center gap-2 pt-1"
                               >
                                 <input
                                   type="text"
@@ -2426,7 +3396,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                       ? `Add Step #${stage.proximalGoals.length + 1} (or paste a multi-line list)...`
                                       : 'Add an action leading to the outcome (or paste a multi-line list)...'
                                   }
-                                  className="flex-1 bg-slate-950 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none"
+                                  className="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none"
                                 />
                                 <button
                                   type="submit"
@@ -2435,6 +3405,17 @@ export const StrategyRoadmapsView: React.FC = () => {
                                   <Plus className="w-3.5 h-3.5" />
                                   <span>{mode === 'steps' ? 'Add Step' : 'Add Action'}</span>
                                 </button>
+                                {mode === 'steps' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddParallelStep(stage.id)}
+                                    title="Insert a chronological step containing parallel branches that all converge to the next step"
+                                    className="inline-flex items-center space-x-1 px-3.5 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-extrabold transition-colors shrink-0"
+                                  >
+                                    <GitBranch className="w-3.5 h-3.5" />
+                                    <span>Parallel Step</span>
+                                  </button>
+                                )}
                               </form>
                             </div>
                           )}

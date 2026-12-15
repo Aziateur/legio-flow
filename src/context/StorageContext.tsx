@@ -2382,6 +2382,28 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
               nextPg = { ...nextPg, subSteps: nextSubs };
             }
           }
+          if (nextPg.branches && nextPg.branches.length > 0) {
+            let branchesChanged = false;
+            const nextBranches = nextPg.branches.map(br => {
+              let brChanged = false;
+              const nextItems = (br.items || []).map(item => {
+                const itemHit = stageHits.find(g => g.strategyGoalId === item.id);
+                if (itemHit && item.completed !== itemHit.completed) {
+                  brChanged = true;
+                  branchesChanged = true;
+                  stageChanged = true;
+                  planChanged = true;
+                  anyChanged = true;
+                  return { ...item, completed: itemHit.completed };
+                }
+                return item;
+              });
+              return brChanged ? { ...br, items: nextItems } : br;
+            });
+            if (branchesChanged) {
+              nextPg = { ...nextPg, branches: nextBranches };
+            }
+          }
           return nextPg;
         });
         return stageChanged ? { ...st, proximalGoals: nextGoals } : st;
@@ -2563,7 +2585,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           stage.proximalGoals?.some(
             pg =>
               pg.text.trim().toLowerCase() === normText ||
-              pg.subSteps?.some(sub => sub.text.trim().toLowerCase() === normText)
+              pg.subSteps?.some(sub => sub.text.trim().toLowerCase() === normText) ||
+              pg.branches?.some(br =>
+                (br.items || []).some(item => item.text.trim().toLowerCase() === normText)
+              )
           )
         ) {
           return true;
@@ -3315,7 +3340,11 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const nextStageIds = new Set((plan.stages || []).map(s => s.id));
       const nextGoalIds = new Set(
         (plan.stages || []).flatMap(s =>
-          (s.proximalGoals || []).flatMap(g => [g.id, ...(g.subSteps || []).map(sub => sub.id)])
+          (s.proximalGoals || []).flatMap(g => [
+            g.id,
+            ...(g.subSteps || []).map(sub => sub.id),
+            ...(g.branches || []).flatMap(br => [br.id, ...(br.items || []).map(item => item.id)])
+          ])
         )
       );
       const removedIds: string[] = [];
@@ -3325,6 +3354,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (g.id && !nextGoalIds.has(g.id)) removedIds.push(g.id);
           (g.subSteps || []).forEach(sub => {
             if (sub.id && !nextGoalIds.has(sub.id)) removedIds.push(sub.id);
+          });
+          (g.branches || []).forEach(br => {
+            if (br.id && !nextGoalIds.has(br.id)) removedIds.push(br.id);
+            (br.items || []).forEach(item => {
+              if (item.id && !nextGoalIds.has(item.id)) removedIds.push(item.id);
+            });
           });
         });
       });
@@ -3349,6 +3384,9 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         (st.proximalGoals || []).forEach(g => {
           prevGoalDone.set(g.id, g.completed);
           (g.subSteps || []).forEach(sub => prevGoalDone.set(sub.id, sub.completed));
+          (g.branches || []).forEach(br => {
+            (br.items || []).forEach(item => prevGoalDone.set(item.id, item.completed));
+          });
         });
       });
       const toggledGoals = new Map<string, boolean>();
@@ -3363,6 +3401,14 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (prevSubVal !== undefined && prevSubVal !== sub.completed) {
               toggledGoals.set(sub.id, sub.completed);
             }
+          });
+          (g.branches || []).forEach(br => {
+            (br.items || []).forEach(item => {
+              const prevItemVal = prevGoalDone.get(item.id);
+              if (prevItemVal !== undefined && prevItemVal !== item.completed) {
+                toggledGoals.set(item.id, item.completed);
+              }
+            });
           });
         });
       });
@@ -6004,10 +6050,41 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 needsCloudPush = true;
               }
             });
+            const mergedBranches = (pg.branches || []).map(pbr => {
+              const sbr = (sgMatch.branches || []).find(b => b.id === pbr.id);
+              if (!sbr) return pbr;
+              const mergedItems = [...(pbr.items || [])];
+              const itemIds = new Set(mergedItems.map(it => it.id));
+              (sbr.items || []).forEach(sit => {
+                const delMs = Date.parse(mergedDeletedIds[sit.id] || '') || 0;
+                if (delMs > 0 && delMs >= secondaryTime) return;
+                if (!itemIds.has(sit.id)) {
+                  mergedItems.push(sit);
+                  itemIds.add(sit.id);
+                  needsCloudPush = true;
+                }
+              });
+              return {
+                ...pbr,
+                mode: pbr.mode || sbr.mode,
+                items: mergedItems
+              };
+            });
+            const brIds = new Set(mergedBranches.map(b => b.id));
+            (sgMatch.branches || []).forEach(sbr => {
+              const delMs = Date.parse(mergedDeletedIds[sbr.id] || '') || 0;
+              if (delMs > 0 && delMs >= secondaryTime) return;
+              if (!brIds.has(sbr.id)) {
+                mergedBranches.push(sbr);
+                brIds.add(sbr.id);
+                needsCloudPush = true;
+              }
+            });
             return {
               ...pg,
               note: pg.note !== undefined ? pg.note : sgMatch.note,
-              ...(mergedSubs.length > 0 ? { subSteps: mergedSubs } : {})
+              ...(mergedSubs.length > 0 ? { subSteps: mergedSubs } : {}),
+              ...(mergedBranches.length > 0 ? { branches: mergedBranches } : {})
             };
           });
           const gIds = new Set(mergedGoals.map(g => g.id));
