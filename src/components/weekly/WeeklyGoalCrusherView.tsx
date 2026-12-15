@@ -1478,60 +1478,110 @@ export const WeeklyGoalCrusherView: React.FC = () => {
                             </div>
                           )}
 
-                          {activeStage && (
+                          {sp.stages.some(st => st.proximalGoals.length > 0) ? (
+                            <div className="space-y-3">
+                              {sp.stages
+                                .filter(st => st.proximalGoals.length > 0)
+                                .map((st) => {
+                                  const isSteps = st.mode === 'steps';
+                                  return (
+                                    <div key={st.id} className="space-y-1.5">
+                                      <div className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-400">
+                                        <Crosshair className="w-3 h-3" />
+                                        <span>{st.title}</span>
+                                        <span className="text-slate-500 font-normal normal-case">
+                                          ({isSteps ? 'Steps' : 'Actions'})
+                                        </span>
+                                      </div>
+                                      <div className="space-y-1">
+                                        {st.proximalGoals.map((pg, pgIdx) => {
+                                          const already = isInThisWeek(pg.text, { strategyGoalId: pg.id });
+                                          return (
+                                            <div key={pg.id} className="space-y-1">
+                                              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800">
+                                                <span
+                                                  className={`text-xs min-w-0 break-words ${
+                                                    pg.completed ? 'line-through text-slate-500' : 'text-slate-200'
+                                                  }`}
+                                                >
+                                                  {isSteps ? (
+                                                    <span className="font-mono text-cyan-400 mr-1.5">{pgIdx + 1}.</span>
+                                                  ) : null}
+                                                  {pg.text}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  disabled={already}
+                                                  onClick={() =>
+                                                    handlePullItemIntoWeek({
+                                                      text: pg.text,
+                                                      completed: pg.completed,
+                                                      sourceLabel: `${sp.title} · ${st.title}`,
+                                                      strategyPlanId: sp.id,
+                                                      strategyStageId: st.id,
+                                                      strategyGoalId: pg.id
+                                                    })
+                                                  }
+                                                  className={`shrink-0 inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all ${
+                                                    already
+                                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 cursor-default'
+                                                      : 'bg-slate-900 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 active:scale-95'
+                                                  }`}
+                                                >
+                                                  {!already && <ArrowDownToLine className="w-3 h-3" />}
+                                                  <span>{already ? `✓ In W${plan.weekNumber}` : `+ Pull`}</span>
+                                                </button>
+                                              </div>
+                                              {(pg.subSteps || []).map(sub => {
+                                                const subAlready = isInThisWeek(sub.text, { strategyGoalId: sub.id });
+                                                return (
+                                                  <div
+                                                    key={sub.id}
+                                                    className="ml-4 flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800/70"
+                                                  >
+                                                    <span
+                                                      className={`text-[11px] min-w-0 break-words ${
+                                                        sub.completed ? 'line-through text-slate-500' : 'text-slate-300'
+                                                      }`}
+                                                    >
+                                                      ↳ {sub.text}
+                                                    </span>
+                                                    <button
+                                                      type="button"
+                                                      disabled={subAlready}
+                                                      onClick={() =>
+                                                        handlePullItemIntoWeek({
+                                                          text: sub.text,
+                                                          completed: sub.completed,
+                                                          sourceLabel: `${sp.title} · ${pg.text.slice(0, 24)}`,
+                                                          strategyPlanId: sp.id,
+                                                          strategyStageId: st.id,
+                                                          strategyGoalId: sub.id
+                                                        })
+                                                      }
+                                                      className={`shrink-0 inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg border text-[10px] font-bold transition-all ${
+                                                        subAlready
+                                                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 cursor-default'
+                                                          : 'bg-slate-900 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 active:scale-95'
+                                                      }`}
+                                                    >
+                                                      {!subAlready && <ArrowDownToLine className="w-2.5 h-2.5" />}
+                                                      <span>{subAlready ? `✓ In W${plan.weekNumber}` : `+ Pull`}</span>
+                                                    </button>
+                                                  </div>
+                                                );
+                                              })}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          ) : activeStage ? (
                             <div className="space-y-2.5">
-                              {/* Proximal Goals */}
-                              {activeStage.proximalGoals.length > 0 && (
-                                <div className="space-y-1.5">
-                                  <div className="inline-flex items-center space-x-1 text-[10px] font-extrabold uppercase tracking-wider text-rose-400">
-                                    <Crosshair className="w-3 h-3" />
-                                    <span>Proximal Goals</span>
-                                  </div>
-                                  <div className="space-y-1">
-                                    {activeStage.proximalGoals.map(pg => {
-                                      const already = isInThisWeek(pg.text, { strategyGoalId: pg.id });
-                                      return (
-                                        <div
-                                          key={pg.id}
-                                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
-                                        >
-                                          <span
-                                            className={`text-xs min-w-0 break-words ${
-                                              pg.completed ? 'line-through text-slate-500' : 'text-slate-200'
-                                            }`}
-                                          >
-                                            {pg.text}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            disabled={already}
-                                            onClick={() =>
-                                              handlePullItemIntoWeek({
-                                                text: pg.text,
-                                                completed: pg.completed,
-                                                sourceLabel: `${sp.title} · Stage ${activeStageIdx}`,
-                                                strategyPlanId: sp.id,
-                                                strategyStageId: activeStage.id,
-                                                strategyGoalId: pg.id
-                                              })
-                                            }
-                                            className={`shrink-0 inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all ${
-                                              already
-                                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 cursor-default'
-                                                : 'bg-slate-900 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 active:scale-95'
-                                            }`}
-                                          >
-                                            {!already && <ArrowDownToLine className="w-3 h-3" />}
-                                            <span>{already ? `✓ In W${plan.weekNumber}` : `+ Pull`}</span>
-                                          </button>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* What It Looks Like bullets */}
+                              {/* Legacy What It Looks Like bullets */}
                               {lookLines.length > 0 && (
                                 <div className="space-y-1.5">
                                   <div className="inline-flex items-center space-x-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-400">
@@ -1618,11 +1668,11 @@ export const WeeklyGoalCrusherView: React.FC = () => {
 
                               {activeStage.proximalGoals.length === 0 && lookLines.length === 0 && !gateText && (
                                 <p className="text-[11px] text-slate-500 italic">
-                                  Add Proximal Goals, What It Looks Like bullets, or a Gate inside this stage to pull them here.
+                                  Add Actions or Steps inside this plan to pull them here.
                                 </p>
                               )}
                             </div>
-                          )}
+                          ) : null}
                         </div>
                       );
                     })

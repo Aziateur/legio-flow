@@ -8,8 +8,9 @@ import {
   ParkReasonTag,
   StrategyPlan,
   StrategyPlanPriority,
-  StrategyStage,
-  TaskItem
+  StrategyProximalGoal,
+  StrategySectionMode,
+  StrategyStage
 } from '../../types/schema';
 import { getQuarterKeyForDate } from '../../lib/macroAnalytics';
 import {
@@ -49,19 +50,40 @@ import {
   Eye,
   Crosshair,
   FileText,
-  Pencil,
+  List,
+  ListOrdered,
   Sparkles,
   ArrowUpRight,
   Zap,
   Ban,
-  Archive
+  Archive,
+  CornerDownRight
 } from 'lucide-react';
 
 const POSSIBLE_BOARD_ID = '__possible_roadmaps__';
 
-const createEmptyStage = (stageNum: number): StrategyStage => ({
+const resolveSectionMode = (stage: StrategyStage): StrategySectionMode => {
+  if (stage.mode) return stage.mode;
+  if (stage.notesBody?.trim() && stage.proximalGoals.length === 0) return 'notes';
+  // Legacy Stage 0/1/2 plans with gate criteria default to chronological steps; otherwise unordered actions
+  if (/^stage\s+\d+/i.test(stage.title) || stage.gateCriterion?.trim()) return 'steps';
+  return 'actions';
+};
+
+const createEmptySection = (mode: StrategySectionMode, count: number): StrategyStage => ({
   id: `stg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-  title: `Stage ${stageNum}: Untitled Stage`,
+  title:
+    mode === 'actions'
+      ? count === 0
+        ? 'Actions Toward Outcome'
+        : `Action Cluster ${count + 1}`
+      : mode === 'steps'
+      ? count === 0
+        ? 'Chronological Steps'
+        : `Step Sequence ${count + 1}`
+      : 'Paper Notes & Thinking',
+  mode,
+  notesBody: '',
   systemState: '',
   proximalGoals: [],
   whatItLooksLike: '',
@@ -74,30 +96,10 @@ const createEmptyStage = (stageNum: number): StrategyStage => ({
 const createDefaultStages = (base: number): StrategyStage[] => [
   {
     id: `stg_${base}_0`,
-    title: 'Stage 0: Foundation & Setup',
-    systemState: 'System set up',
-    proximalGoals: [],
-    whatItLooksLike: '',
-    notPossibleUntil: '',
-    dayInALife: '',
-    gateCriterion: '',
-    gatePassed: false
-  },
-  {
-    id: `stg_${base}_1`,
-    title: 'Stage 1: Functional Execution',
-    systemState: 'System functional',
-    proximalGoals: [],
-    whatItLooksLike: '',
-    notPossibleUntil: '',
-    dayInALife: '',
-    gateCriterion: '',
-    gatePassed: false
-  },
-  {
-    id: `stg_${base}_2`,
-    title: 'Stage 2: Mastery & Scale',
-    systemState: 'System scaled',
+    title: 'Actions Toward Outcome',
+    mode: 'actions',
+    notesBody: '',
+    systemState: '',
     proximalGoals: [],
     whatItLooksLike: '',
     notPossibleUntil: '',
@@ -112,8 +114,9 @@ const createNewPlanTemplate = (count: number): StrategyPlan => {
   const base = Date.now();
   return {
     id: `plan_${base}_${Math.random().toString(36).slice(2, 6)}`,
-    title: count === 0 ? 'Master Strategy Plan' : `New Strategy Plan ${count + 1}`,
-    description: 'Written stage-gate roadmap from setup to mastery.',
+    title: count === 0 ? 'Master Project Plan' : `New Project Plan ${count + 1}`,
+    targetOutcome: '',
+    description: '',
     priority: count === 0 ? 1 : 2,
     status: 'active',
     createdAt: now,
@@ -166,8 +169,10 @@ export const StrategyRoadmapsView: React.FC = () => {
   const newPossibleInputRef = useRef<HTMLInputElement | null>(null);
 
   const [collapsedStageIds, setCollapsedStageIds] = useState<Record<string, boolean>>({});
-  const [editLockedMode, setEditLockedMode] = useState<boolean>(false);
+  const [openDetailsStageIds, setOpenDetailsStageIds] = useState<Record<string, boolean>>({});
   const [goalDrafts, setGoalDrafts] = useState<Record<string, string>>({});
+  const [subGoalDrafts, setSubGoalDrafts] = useState<Record<string, string>>({});
+  const [openSubDraftKey, setOpenSubDraftKey] = useState<Record<string, boolean>>({});
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [pullTargetWeekId, setPullTargetWeekId] = useState<string>('');
   const [pullTargetGoalByWeekPlan, setPullTargetGoalByWeekPlan] = useState<Record<string, string>>({});
@@ -211,7 +216,6 @@ export const StrategyRoadmapsView: React.FC = () => {
     const newPlan = createNewPlanTemplate(activePlans.length);
     saveStrategyPlan(newPlan);
     setSelectedPlanId(newPlan.id);
-    setEditLockedMode(false);
   };
 
   const handleOpenPossibleBoard = (focusInput = false, presetStatus?: 'possible' | 'not_pursuing') => {
@@ -276,7 +280,6 @@ export const StrategyRoadmapsView: React.FC = () => {
     };
     saveStrategyPlan(promoted);
     setSelectedPlanId(promoted.id);
-    setEditLockedMode(false);
     setPullNotice(`Promoted "${promoted.title || 'Untitled Roadmap'}" to Active Roadmaps`);
     setTimeout(() => setPullNotice(null), 2800);
   };
@@ -381,18 +384,14 @@ export const StrategyRoadmapsView: React.FC = () => {
     });
   };
 
-  const handleAddStage = () => {
+  const handleAddSection = (mode: StrategySectionMode) => {
     if (!activePlan) return;
-    const nextStage = createEmptyStage(activePlan.stages.length);
-    const willBeLocked = activePlan.stages.some(s => !s.gatePassed);
-    if (willBeLocked) {
-      setEditLockedMode(true);
-    }
+    const nextSection = createEmptySection(mode, activePlan.stages.length);
     updateActivePlan({
-      stages: [...activePlan.stages, nextStage]
+      stages: [...activePlan.stages, nextSection]
     });
     setTimeout(() => {
-      document.getElementById(`strategy_stage_${nextStage.id}`)?.scrollIntoView({
+      document.getElementById(`strategy_stage_${nextSection.id}`)?.scrollIntoView({
         behavior: 'smooth',
         block: 'center'
       });
@@ -412,33 +411,118 @@ export const StrategyRoadmapsView: React.FC = () => {
   const handleDeleteStage = (stageId: string) => {
     if (!activePlan) return;
     if (activePlan.stages.length <= 1) {
-      alert('A plan needs at least 1 stage.');
+      alert('A plan needs at least 1 section.');
       return;
     }
-    if (!confirm('Delete this stage from the plan?')) return;
+    if (!confirm('Delete this section from the plan?')) return;
     updateActivePlan({
       stages: activePlan.stages.filter(s => s.id !== stageId)
     });
   };
 
-  const handleAddProximalGoal = (stageId: string, e: React.FormEvent) => {
-    e.preventDefault();
+  const parseBulkLines = (raw: string): string[] =>
+    raw
+      .split(/\r?\n/)
+      .map(line =>
+        line
+          .replace(/^\s*([•\-–—*]|\d+[\.\)\:])\s*/, '')
+          .replace(/^\s*\[[ xX]?\]\s*/, '')
+          .trim()
+      )
+      .filter(line => line.length > 0);
+
+  const addGoalLinesToStage = (stageId: string, rawText: string) => {
     if (!activePlan) return;
-    const text = (goalDrafts[stageId] || '').trim();
-    if (!text) return;
+    const items = parseBulkLines(rawText);
+    if (items.length === 0) return;
     const stage = activePlan.stages.find(s => s.id === stageId);
     if (!stage) return;
+    const now = Date.now();
+    const additions: StrategyProximalGoal[] = items.map((text, idx) => ({
+      id: `pg_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      completed: false
+    }));
     updateStage(stageId, {
-      proximalGoals: [
-        ...stage.proximalGoals,
-        {
-          id: `pg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          text,
-          completed: false
-        }
-      ]
+      proximalGoals: [...stage.proximalGoals, ...additions]
     });
+  };
+
+  const handleAddProximalGoal = (stageId: string, e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = goalDrafts[stageId] || '';
+    if (!raw.trim()) return;
+    addGoalLinesToStage(stageId, raw);
     setGoalDrafts(prev => ({ ...prev, [stageId]: '' }));
+  };
+
+  const handleMoveGoalInStage = (stageId: string, goalIdx: number, delta: -1 | 1) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    const target = goalIdx + delta;
+    if (target < 0 || target >= stage.proximalGoals.length) return;
+    const next = [...stage.proximalGoals];
+    const [moved] = next.splice(goalIdx, 1);
+    next.splice(target, 0, moved);
+    updateStage(stageId, { proximalGoals: next });
+  };
+
+  const handleMoveGoalToSection = (fromStageId: string, goalId: string, toStageId: string) => {
+    if (!activePlan || fromStageId === toStageId) return;
+    const fromStage = activePlan.stages.find(s => s.id === fromStageId);
+    const goal = fromStage?.proximalGoals.find(g => g.id === goalId);
+    if (!fromStage || !goal) return;
+    updateActivePlan({
+      stages: activePlan.stages.map(s => {
+        if (s.id === fromStageId) {
+          return { ...s, proximalGoals: s.proximalGoals.filter(g => g.id !== goalId) };
+        }
+        if (s.id === toStageId) {
+          return { ...s, proximalGoals: [...s.proximalGoals, goal] };
+        }
+        return s;
+      })
+    });
+  };
+
+  const handleAddSubStep = (stageId: string, goalId: string, e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePlan) return;
+    const key = `${stageId}:${goalId}`;
+    const items = parseBulkLines(subGoalDrafts[key] || '');
+    if (items.length === 0) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    const now = Date.now();
+    const additions: StrategyProximalGoal[] = items.map((text, idx) => ({
+      id: `pgs_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      completed: false
+    }));
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g =>
+        g.id === goalId ? { ...g, subSteps: [...(g.subSteps || []), ...additions] } : g
+      )
+    });
+    setSubGoalDrafts(prev => ({ ...prev, [key]: '' }));
+  };
+
+  const handleConvertNotesToItems = (stageId: string, targetMode: 'actions' | 'steps') => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    const lines = parseBulkLines(stage.notesBody || '');
+    const now = Date.now();
+    const additions: StrategyProximalGoal[] = lines.map((text, idx) => ({
+      id: `pg_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      completed: false
+    }));
+    updateStage(stageId, {
+      mode: targetMode,
+      proximalGoals: [...stage.proximalGoals, ...additions]
+    });
   };
 
   const parseLookLines = (raw?: string): string[] =>
@@ -594,6 +678,9 @@ export const StrategyRoadmapsView: React.FC = () => {
       ? `[${STRATEGY_PRIORITY_META[activePlan.priority].code} ${STRATEGY_PRIORITY_META[activePlan.priority].label}] `
       : '';
     lines.push(`# ${pTag}${activePlan.title}`);
+    if (activePlan.targetOutcome?.trim()) {
+      lines.push(`Target Outcome: ${activePlan.targetOutcome.trim()}`);
+    }
     if (activePlan.description?.trim()) {
       lines.push(activePlan.description.trim());
     }
@@ -602,35 +689,32 @@ export const StrategyRoadmapsView: React.FC = () => {
     }
     lines.push('');
 
-    activePlan.stages.forEach((stage, idx) => {
-      lines.push(`## ${stage.title}${stage.systemState ? ` — [${stage.systemState}]` : ''}`);
-      lines.push(`Status: ${stage.gatePassed ? 'Gate Passed' : 'In Progress / Locked'}`);
+    activePlan.stages.forEach((stage) => {
+      const mode = resolveSectionMode(stage);
+      const modeTag =
+        mode === 'steps' ? 'Chronological Steps' : mode === 'notes' ? 'Paper Notes' : 'Actions';
+      lines.push(`## ${stage.title} (${modeTag})`);
       lines.push('');
+      if (mode === 'notes' && stage.notesBody?.trim()) {
+        lines.push(stage.notesBody.trim());
+        lines.push('');
+      }
       if (stage.proximalGoals.length > 0) {
-        lines.push('### Proximal Goals');
-        stage.proximalGoals.forEach(g => {
-          lines.push(`- [${g.completed ? 'x' : ' '}] ${g.text}`);
+        stage.proximalGoals.forEach((g, gi) => {
+          const prefix = mode === 'steps' ? `${gi + 1}.` : '-';
+          lines.push(`${prefix} [${g.completed ? 'x' : ' '}] ${g.text}`);
+          (g.subSteps || []).forEach(sub => {
+            lines.push(`  - [${sub.completed ? 'x' : ' '}] ${sub.text}`);
+          });
         });
         lines.push('');
       }
-      if (stage.whatItLooksLike.trim()) {
-        lines.push('### What It Looks Like');
-        lines.push(stage.whatItLooksLike.trim());
+      if (stage.gateCriterion.trim()) {
+        lines.push(`Done Criterion: ${stage.gateCriterion.trim()}`);
         lines.push('');
       }
       if (stage.notPossibleUntil.trim()) {
-        lines.push("### What Isn't Possible Until Then");
-        lines.push(stage.notPossibleUntil.trim());
-        lines.push('');
-      }
-      if (stage.dayInALife.trim()) {
-        lines.push('### Day in a Life');
-        lines.push(stage.dayInALife.trim());
-        lines.push('');
-      }
-      if (stage.gateCriterion.trim()) {
-        lines.push(`### Gate (Stage ${idx} -> Stage ${idx + 1})`);
-        lines.push(stage.gateCriterion.trim());
+        lines.push(`Boundary: ${stage.notPossibleUntil.trim()}`);
         lines.push('');
       }
       lines.push('---');
@@ -899,7 +983,6 @@ export const StrategyRoadmapsView: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setSelectedPlanId(plan.id);
-                        setEditLockedMode(false);
                       }}
                       className={`w-full text-left p-3.5 rounded-2xl border transition-all space-y-2 ${
                         isSelected
@@ -1425,16 +1508,26 @@ export const StrategyRoadmapsView: React.FC = () => {
                       type="text"
                       value={activePlan.title}
                       onChange={e => updateActivePlan({ title: e.target.value })}
-                      placeholder="Plan title (e.g. Trading Strategy)..."
+                      placeholder="Project / plan title..."
                       className="w-full bg-transparent text-2xl sm:text-3xl font-extrabold text-slate-100 focus:outline-none focus:bg-slate-950/80 rounded-xl px-2 -mx-2 py-0.5 transition-colors"
                     />
-                    <input
-                      type="text"
-                      value={activePlan.description || ''}
-                      onChange={e => updateActivePlan({ description: e.target.value })}
-                      placeholder="Add a 1-line summary or core thesis for this plan..."
-                      className="w-full bg-transparent text-xs sm:text-sm text-slate-400 focus:outline-none focus:text-slate-200 focus:bg-slate-950/80 rounded-lg px-2 -mx-2 py-0.5 transition-colors"
-                    />
+                    <div className="flex items-start space-x-2 pt-1">
+                      <span className="mt-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 shrink-0">
+                        Outcome:
+                      </span>
+                      <input
+                        type="text"
+                        value={activePlan.targetOutcome ?? activePlan.description ?? ''}
+                        onChange={e =>
+                          updateActivePlan({
+                            targetOutcome: e.target.value,
+                            description: e.target.value
+                          })
+                        }
+                        placeholder="What concrete outcome do all these actions & steps lead to?"
+                        className="flex-1 min-w-0 bg-slate-950/70 border border-slate-800/80 focus:border-emerald-500/45 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-none transition-colors"
+                      />
+                    </div>
                     {(editingActiveParam || (activePlan.activationCondition && activePlan.activationCondition.trim() !== '')) && (
                       <div className="flex items-center space-x-1.5 pt-0.5 text-[11px] text-amber-300/90">
                         <Zap className="w-3 h-3 text-amber-400 shrink-0" />
@@ -1518,32 +1611,6 @@ export const StrategyRoadmapsView: React.FC = () => {
                     })()}
                     <button
                       type="button"
-                      onClick={() => setEditLockedMode(prev => !prev)}
-                      title={
-                        editLockedMode
-                          ? 'Seal future stages behind their gates again'
-                          : 'Temporarily unlock future stages so you can draft/edit them'
-                      }
-                      className={`flex items-center space-x-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
-                        editLockedMode
-                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                          : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
-                      }`}
-                    >
-                      {editLockedMode ? (
-                        <>
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Lock Future Stages</span>
-                        </>
-                      ) : (
-                        <>
-                          <Pencil className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Edit Future Stages</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => {
                         setPivotPauseStatus(activePlan.status === 'paused');
                         setShowPivotDrawer(v => !v);
@@ -1555,9 +1622,9 @@ export const StrategyRoadmapsView: React.FC = () => {
                           ? 'bg-slate-800 text-amber-300 border-amber-500/40'
                           : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
                       }`}
-                      title="Log a strategy pivot or pause with a 1-line reason so you never forget why you changed direction"
+                      title="Log a plan revision, pivot, or pause with a 1-line reason"
                     >
-                      {activePlan.status === 'paused' ? 'Paused · Pivot Log' : 'Log Pivot / Pause'}
+                      {activePlan.status === 'paused' ? 'Paused · Revisions' : 'Log Revision / Pivot'}
                     </button>
                     <button
                       type="button"
@@ -1568,11 +1635,21 @@ export const StrategyRoadmapsView: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={handleAddStage}
-                      className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm transition-colors"
+                      onClick={() => handleAddSection('actions')}
+                      className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm transition-colors"
+                      title="Add an unordered Action Cluster"
                     >
-                      <Plus className="w-4 h-4" />
-                      <span>Add Stage</span>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Action Cluster</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddSection('steps')}
+                      className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-extrabold transition-colors"
+                      title="Add a chronological 1 → 2 → 3 Step Sequence"
+                    >
+                      <ListOrdered className="w-3.5 h-3.5" />
+                      <span>Steps</span>
                     </button>
                   </div>
                 </div>
@@ -1691,44 +1768,46 @@ export const StrategyRoadmapsView: React.FC = () => {
                   </div>
                 )}
                 <div className="flex items-center gap-2 overflow-x-auto pt-3 border-t border-slate-800/80 pb-1">
-                  {activePlan.stages.map((stage, idx) => {
-                    const activeStageIdx = getActiveStageIndex(activePlan);
-                    const isLocked = idx > 0 && !activePlan.stages.slice(0, idx).every(s => s.gatePassed);
-                    const isCurrent = idx === activeStageIdx && !stage.gatePassed && !isLocked;
+                  {activePlan.stages.map((stage) => {
+                    const mode = resolveSectionMode(stage);
+                    const total = stage.proximalGoals.length;
+                    const done = stage.proximalGoals.filter(g => g.completed).length;
+                    const allDone = total > 0 && done === total;
                     return (
-                      <React.Fragment key={stage.id}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!isLocked || editLockedMode) {
-                              setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
-                            }
-                            document.getElementById(`strategy_stage_${stage.id}`)?.scrollIntoView({
-                              behavior: 'smooth',
-                              block: 'start'
-                            });
-                          }}
-                          className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all ${
-                            stage.gatePassed
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                              : isCurrent
-                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                              : 'bg-slate-950 text-slate-500 border-slate-800 hover:text-slate-300'
-                          }`}
-                        >
-                          {stage.gatePassed ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          ) : isLocked ? (
-                            <Lock className="w-3 h-3 text-slate-500 shrink-0" />
-                          ) : (
-                            <span className="font-mono text-[10px] opacity-80">#{idx}</span>
-                          )}
-                          <span className="max-w-[180px] truncate">{stage.title}</span>
-                        </button>
-                        {idx < activePlan.stages.length - 1 && (
-                          <span className="text-slate-600 text-xs font-mono shrink-0">→</span>
+                      <button
+                        key={stage.id}
+                        type="button"
+                        onClick={() => {
+                          setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
+                          document.getElementById(`strategy_stage_${stage.id}`)?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start'
+                          });
+                        }}
+                        className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all ${
+                          allDone || stage.gatePassed
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                            : mode === 'steps'
+                            ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
+                            : mode === 'notes'
+                            ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                            : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                        }`}
+                      >
+                        {mode === 'steps' ? (
+                          <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+                        ) : mode === 'notes' ? (
+                          <FileText className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <List className="w-3.5 h-3.5 shrink-0" />
                         )}
-                      </React.Fragment>
+                        <span className="max-w-[180px] truncate">{stage.title}</span>
+                        {mode !== 'notes' && total > 0 && (
+                          <span className="font-mono text-[10px] opacity-75">
+                            {done}/{total}
+                          </span>
+                        )}
+                      </button>
                     );
                   })}
                 </div>
@@ -1749,235 +1828,123 @@ export const StrategyRoadmapsView: React.FC = () => {
                 defaultCollapsed={true}
               />
 
-              {/* Sequential Written Stages */}
+              {/* Flexible Plan Sections (Unordered Actions ⇄ Chronological Steps ⇄ Paper Notes — Zero Timelines) */}
               <div className="space-y-5">
                 {activePlan.stages.map((stage, idx) => {
-                  const activeStageIdx = getActiveStageIndex(activePlan);
-                  const isLocked = idx > 0 && !activePlan.stages.slice(0, idx).every(s => s.gatePassed);
-                  const isSealed = isLocked && !editLockedMode;
-                  const isCurrent = idx === activeStageIdx && !stage.gatePassed && !isLocked;
+                  const mode = resolveSectionMode(stage);
                   const isCollapsed = Boolean(collapsedStageIds[stage.id]);
-                  const prevStage = idx > 0 ? activePlan.stages[idx - 1] : null;
-                  const nextStage = activePlan.stages[idx + 1];
                   const completedGoals = stage.proximalGoals.filter(g => g.completed).length;
-
-                  // SEALED LOCKED STAGE: Only show Stage Name + Gate (hide everything inside until previous gate is passed)
-                  if (isSealed) {
-                    return (
-                      <article
-                        id={`strategy_stage_${stage.id}`}
-                        key={stage.id}
-                        className="rounded-3xl border border-slate-800/90 bg-slate-900/50 shadow-lg overflow-hidden"
-                      >
-                        <div className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                          <div className="space-y-1.5 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="px-2.5 py-0.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] font-extrabold text-slate-500">
-                                STAGE {idx}
-                              </span>
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-slate-950 text-slate-400 border border-slate-800 text-[10px] font-extrabold uppercase tracking-wider">
-                                <Lock className="w-3 h-3 text-slate-500" />
-                                <span>Locked</span>
-                              </span>
-                              {prevStage && (
-                                <span className="text-[11px] text-slate-500">
-                                  Pass Stage {idx - 1}&apos;s gate to unlock
-                                </span>
-                              )}
-                            </div>
-
-                            <h3 className="text-lg font-extrabold text-slate-300">
-                              {stage.title}
-                            </h3>
-                          </div>
-
-                          {/* Gate Preview Only */}
-                          <div className="md:max-w-md w-full rounded-2xl bg-slate-950/90 border border-slate-800 px-4 py-3 space-y-1">
-                            <div className="flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-widest text-amber-400/80">
-                              <Lock className="w-3 h-3 shrink-0" />
-                              <span>Gate</span>
-                            </div>
-                            <p className="text-xs text-slate-300 leading-relaxed">
-                              {stage.gateCriterion?.trim()
-                                ? stage.gateCriterion.trim()
-                                : 'No gate criterion written yet.'}
-                            </p>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  }
+                  const totalGoals = stage.proximalGoals.length;
+                  const allDone = totalGoals > 0 && completedGoals === totalGoals;
+                  const legacyFieldsCount = [
+                    stage.gateCriterion,
+                    stage.notPossibleUntil,
+                    stage.whatItLooksLike,
+                    stage.dayInALife
+                  ].filter(v => Boolean(v && v.trim())).length;
+                  const detailsOpen = Boolean(openDetailsStageIds[stage.id]);
+                  const otherSections = activePlan.stages.filter(s => s.id !== stage.id);
 
                   return (
                     <article
                       id={`strategy_stage_${stage.id}`}
                       key={stage.id}
                       className={`rounded-3xl border shadow-xl overflow-hidden transition-all ${
-                        stage.gatePassed
-                          ? 'bg-slate-900/80 border-emerald-500/30'
-                          : isCurrent
-                          ? 'bg-slate-900/95 border-amber-500/40 ring-1 ring-amber-500/15'
-                          : 'bg-slate-900/80 border-amber-500/20'
+                        allDone || stage.gatePassed
+                          ? 'bg-slate-900/85 border-emerald-500/30'
+                          : mode === 'steps'
+                          ? 'bg-slate-900/95 border-cyan-500/30'
+                          : 'bg-slate-900/95 border-slate-800'
                       }`}
                     >
-                      {/* Stage Chapter Header */}
-                      <div className="p-5 sm:p-6 bg-slate-950/70 border-b border-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      {/* Section Header */}
+                      <div className="p-4 sm:p-5 bg-slate-950/70 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                         <div className="flex-1 min-w-0 space-y-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2.5 py-0.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-[11px] font-extrabold text-slate-300">
-                              STAGE {idx}
-                            </span>
+                            {/* 1-Click Mode Switcher: Unordered Actions ⇄ Chronological Steps ⇄ Paper Notes */}
+                            <div
+                              className="inline-flex items-center p-0.5 rounded-xl bg-slate-900 border border-slate-800"
+                              title="Switch section format as your plan becomes clearer"
+                            >
+                              {(
+                                [
+                                  {
+                                    id: 'actions' as const,
+                                    label: 'Unordered Actions',
+                                    icon: List,
+                                    activeCls: 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+                                  },
+                                  {
+                                    id: 'steps' as const,
+                                    label: 'Chronological Steps',
+                                    icon: ListOrdered,
+                                    activeCls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
+                                  },
+                                  {
+                                    id: 'notes' as const,
+                                    label: 'Paper Notes',
+                                    icon: FileText,
+                                    activeCls: 'bg-slate-700 text-slate-100 border-slate-600'
+                                  }
+                                ]
+                              ).map(opt => {
+                                const Icon = opt.icon;
+                                const active = mode === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => updateStage(stage.id, { mode: opt.id })}
+                                    className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                                      active
+                                        ? opt.activeCls
+                                        : 'text-slate-500 hover:text-slate-200 border-transparent'
+                                    }`}
+                                  >
+                                    <Icon className="w-3 h-3" />
+                                    <span>{opt.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
 
-                            {stage.gatePassed ? (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 text-[10px] font-extrabold uppercase tracking-wider">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Gate Passed</span>
-                              </span>
-                            ) : isCurrent ? (
-                              <>
-                                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-extrabold uppercase tracking-wider">
-                                  Active Stage
-                                </span>
-                                {(() => {
-                                  const prevGateDate =
-                                    idx > 0 ? activePlan.stages[idx - 1]?.gatePassedAt : undefined;
-                                  const startRef =
-                                    stage.startedAt ||
-                                    prevGateDate ||
-                                    (activePlan.createdAt || todayDate).slice(0, 10);
-                                  const daysOnStage = daysBetweenDates(startRef, todayDate);
-                                  const isStalled = daysOnStage >= 21 && completedGoals === 0;
-                                  const activeTaggedProblems = problems.filter(
-                                    p =>
-                                      p.status !== 'solved' &&
-                                      problemMatchesRoadmap(p, activePlan.id, activePlan.title)
-                                  ).length;
-                                  return (
-                                    <>
-                                      <span
-                                        className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
-                                          isStalled
-                                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-                                            : 'bg-slate-900 text-slate-400 border-slate-800'
-                                        }`}
-                                        title={
-                                          isStalled
-                                            ? `Active for ${daysOnStage} days with 0 proximal goals checked — break down goals or diagnose constraints`
-                                            : `Days in this active stage (since ${startRef})`
-                                        }
-                                      >
-                                        {isStalled ? `⚠ Stalled ${daysOnStage}d` : `${daysOnStage}d active`}
-                                      </span>
-                                      {activeTaggedProblems > 0 && (
-                                        <span className="px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30 font-mono text-[10px] font-bold">
-                                          {activeTaggedProblems} open blocker{activeTaggedProblems === 1 ? '' : 's'}
-                                        </span>
-                                      )}
-                                    </>
-                                  );
-                                })()}
-                              </>
-                            ) : (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-extrabold uppercase tracking-wider">
-                                <Pencil className="w-3 h-3" />
-                                <span>Editing Locked Stage</span>
+                            {mode !== 'notes' && (
+                              <span className="font-mono text-[11px] font-bold text-slate-400">
+                                {completedGoals}/{totalGoals} done
                               </span>
                             )}
-
-                            {/* Editable System State Tag (e.g. "System set up", "System functional") */}
-                            <input
-                              type="text"
-                              value={stage.systemState}
-                              onChange={e => updateStage(stage.id, { systemState: e.target.value })}
-                              placeholder="System state (e.g. System functional)..."
-                              className="bg-rose-500/15 border border-rose-500/35 focus:border-rose-400 rounded-lg px-2.5 py-0.5 text-xs font-bold text-rose-300 placeholder-rose-300/40 focus:outline-none min-w-[160px]"
-                            />
                           </div>
 
                           <input
                             type="text"
                             value={stage.title}
                             onChange={e => updateStage(stage.id, { title: e.target.value })}
-                            placeholder="Stage title..."
-                            className="w-full bg-transparent text-lg sm:text-xl font-extrabold text-slate-100 focus:outline-none focus:bg-slate-900 rounded-lg px-2 -mx-2 py-0.5 transition-colors"
+                            placeholder="Section title..."
+                            className="w-full bg-transparent text-base sm:text-lg font-extrabold text-slate-100 focus:outline-none focus:bg-slate-900 rounded-lg px-2 -mx-2 py-0.5 transition-colors"
                           />
-
-                          {/* LIVE TIMEFRAME BINDINGS (Shows exactly where this Stage is committed & scheduled) */}
-                          {isCurrent && (() => {
-                            const bindings = getRoadmapStageBindings(
-                              activePlan.id,
-                              stage.id,
-                              quarterlyPlans,
-                              monthlyPlans,
-                              weeklyPlans
-                            );
-                            const isCommittedCurrentQ = bindings.targetQuarters.includes(activeQuarterKey);
-                            const toggleCommitCurrentQ = () => {
-                              const refs = activeQuarterPlan.targetGateRefs || [];
-                              const nextRefs = isCommittedCurrentQ
-                                ? refs.filter(r => !(r.planId === activePlan.id && r.stageId === stage.id))
-                                : [...refs, { planId: activePlan.id, stageId: stage.id }];
-                              saveQuarterlyPlan({ ...activeQuarterPlan, targetGateRefs: nextRefs });
-                            };
-                            return (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-                                <button
-                                  type="button"
-                                  onClick={toggleCommitCurrentQ}
-                                  className={`px-2 py-0.5 rounded-lg border font-bold font-mono text-[10px] transition-colors ${
-                                    isCommittedCurrentQ
-                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
-                                      : 'bg-slate-900 hover:bg-cyan-500/15 text-cyan-300 border-slate-700 hover:border-cyan-500/40'
-                                  }`}
-                                  title={
-                                    isCommittedCurrentQ
-                                      ? `Committed as Target Gate in ${activeQuarterKey} (click to uncommit)`
-                                      : `Commit this Stage Gate to ${activeQuarterKey} Quarterly Plan`
-                                  }
-                                >
-                                  {isCommittedCurrentQ
-                                    ? `✓ Committed to ${activeQuarterKey}`
-                                    : `+ Commit Gate to ${activeQuarterKey}`}
-                                </button>
-
-                                {bindings.monthlySteps.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setPlanningSubTab('monthly')}
-                                    className="px-2 py-0.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono text-[10px] font-bold"
-                                  >
-                                    {bindings.monthlySteps.filter(s => s.task.completed).length}/
-                                    {bindings.monthlySteps.length} Monthly steps
-                                  </button>
-                                )}
-
-                                {bindings.weeklySteps.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const latestWeekId =
-                                        bindings.weeklySteps[bindings.weeklySteps.length - 1]?.periodKey;
-                                      if (latestWeekId) setSelectedWeekId(latestWeekId);
-                                      setPlanningSubTab('weekly');
-                                    }}
-                                    className="px-2 py-0.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono text-[10px] font-bold"
-                                  >
-                                    {bindings.weeklySteps.filter(s => s.task.completed).length}/
-                                    {bindings.weeklySteps.length} Weekly steps
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })()}
                         </div>
 
-                        {/* Stage Controls */}
-                        <div className="flex items-center space-x-1.5 self-end md:self-center shrink-0">
+                        {/* Section Controls */}
+                        <div className="flex items-center space-x-1.5 self-end lg:self-center shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenDetailsStageIds(prev => ({ ...prev, [stage.id]: !detailsOpen }))
+                            }
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                              detailsOpen || legacyFieldsCount > 0
+                                ? 'bg-slate-900 text-amber-300 border-amber-500/30 hover:bg-slate-800'
+                                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800'
+                            }`}
+                            title="Optional extra details (done criterion, boundaries, notes)"
+                          >
+                            {legacyFieldsCount > 0 ? `Details (${legacyFieldsCount})` : 'Details'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleMoveStage(idx, -1)}
                             disabled={idx === 0}
-                            title="Move stage up"
+                            title="Move section up"
                             className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 disabled:opacity-30"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
@@ -1986,7 +1953,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                             type="button"
                             onClick={() => handleMoveStage(idx, 1)}
                             disabled={idx === activePlan.stages.length - 1}
-                            title="Move stage down"
+                            title="Move section down"
                             className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 disabled:opacity-30"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
@@ -1996,7 +1963,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                             onClick={() =>
                               setCollapsedStageIds(prev => ({ ...prev, [stage.id]: !isCollapsed }))
                             }
-                            title={isCollapsed ? 'Expand stage' : 'Collapse stage'}
+                            title={isCollapsed ? 'Expand section' : 'Collapse section'}
                             className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800"
                           >
                             {isCollapsed ? (
@@ -2008,7 +1975,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleDeleteStage(stage.id)}
-                            title="Delete stage"
+                            title="Delete section"
                             className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 border border-slate-800"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2016,85 +1983,119 @@ export const StrategyRoadmapsView: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Written Stage Body */}
+                      {/* Section Body */}
                       {!isCollapsed && (
-                        <div className="p-5 sm:p-6 space-y-5">
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="p-4 sm:p-5 space-y-4">
+                          {mode === 'notes' ? (
+                            <div className="space-y-3">
+                              <textarea
+                                rows={6}
+                                value={stage.notesBody || ''}
+                                onChange={e => updateStage(stage.id, { notesBody: e.target.value })}
+                                placeholder="Transcribe your paper plan freely here — rough bullets, ideas, constraints, order. When it gets clear, turn lines directly into Actions or Steps below."
+                                className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/45 rounded-2xl p-4 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={!stage.notesBody?.trim()}
+                                  onClick={() => handleConvertNotesToItems(stage.id, 'actions')}
+                                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-bold disabled:opacity-40 transition-colors"
+                                >
+                                  <List className="w-3.5 h-3.5" />
+                                  <span>Turn lines into Unordered Actions</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!stage.notesBody?.trim()}
+                                  onClick={() => handleConvertNotesToItems(stage.id, 'steps')}
+                                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-bold disabled:opacity-40 transition-colors"
+                                >
+                                  <ListOrdered className="w-3.5 h-3.5" />
+                                  <span>Turn lines into Chronological Steps</span>
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              <p className="text-[11px] text-slate-500">
+                                {mode === 'steps'
+                                  ? 'Logical sequence (1 → 2 → 3) — no dates or timelines here. Pull any step into Quarter / Month / Week when you decide when to execute.'
+                                  : 'Unrelated actions leading to the same outcome — order does not matter. Flip to Chronological Steps anytime as the path gets clearer.'}
+                              </p>
 
-                            {/* 1. PROXIMAL GOALS ("what proximal goal looks like") */}
-                            <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-4 flex flex-col justify-between space-y-3">
-                              <div className="space-y-2.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="inline-flex items-center space-x-1.5 text-[11px] font-extrabold uppercase tracking-wider text-rose-400">
-                                    <Crosshair className="w-3.5 h-3.5" />
-                                    <span>Proximal Goals</span>
-                                  </span>
-                                  <span className="font-mono text-[10px] text-slate-500">
-                                    {completedGoals}/{stage.proximalGoals.length} done
-                                  </span>
+                              {stage.proximalGoals.length === 0 ? (
+                                <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-4 text-center text-xs text-slate-500">
+                                  No {mode === 'steps' ? 'steps' : 'actions'} yet — type one below or paste a multi-line list from paper.
                                 </div>
-                                {activeWeeklyPlan && (() => {
-                                  const resolvedTargetId = resolveTargetWeeklyGoalId(activePlan.id, stage.id);
-                                  const targetGoal =
-                                    resolvedTargetId && resolvedTargetId !== '__new__'
-                                      ? activeWeeklyPlan.tasks.find(t => t.id === resolvedTargetId)
-                                      : undefined;
-                                  if (!targetGoal) return null;
-                                  return (
-                                    <div className="text-[10px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1 flex items-center justify-between gap-2">
-                                      <span className="truncate">
-                                        ↳ <strong>+ W{activeWeeklyPlan.weekNumber}</strong> lands inside:{' '}
-                                        <span className="text-amber-200 font-semibold">{targetGoal.text}</span>
-                                      </span>
-                                    </div>
-                                  );
-                                })()}
+                              ) : (
+                                <div className="space-y-2">
+                                  {stage.proximalGoals.map((goal, gIdx) => {
+                                    const inWeek = isGoalInActiveWeek(goal.text, goal.id);
+                                    const inMonth = isGoalInActiveMonth(goal.text, goal.id);
+                                    const inQuarter = isGoalInActiveQuarter(goal.text, goal.id);
+                                    const goalLinks = {
+                                      strategyPlanId: activePlan.id,
+                                      strategyStageId: stage.id,
+                                      strategyGoalId: goal.id,
+                                      sourceLabel: `${activePlan.title} · ${stage.title}`,
+                                      completed: goal.completed
+                                    };
+                                    const subKey = `${stage.id}:${goal.id}`;
+                                    const subs = goal.subSteps || [];
+                                    const showSubInput = Boolean(openSubDraftKey[subKey]);
 
-                                {stage.proximalGoals.length === 0 ? (
-                                  <p className="text-[11px] text-slate-500 italic py-1">
-                                    What proximal goals look like at this stage — add concrete milestones below.
-                                  </p>
-                                ) : (
-                                  <div className="space-y-1.5">
-                                    {stage.proximalGoals.map(goal => {
-                                      const inWeek = isGoalInActiveWeek(goal.text, goal.id);
-                                      const inMonth = isGoalInActiveMonth(goal.text, goal.id);
-                                      const inQuarter = isGoalInActiveQuarter(goal.text, goal.id);
-                                      const goalLinks = {
-                                        strategyPlanId: activePlan.id,
-                                        strategyStageId: stage.id,
-                                        strategyGoalId: goal.id,
-                                        sourceLabel: `${activePlan.title} · Stage ${idx}`,
-                                        completed: goal.completed
-                                      };
-                                      return (
-                                        <div
-                                          key={goal.id}
-                                          className={`group flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-colors ${
-                                            goal.completed
-                                              ? 'bg-emerald-500/5 border-emerald-500/20'
-                                              : 'bg-slate-900/80 border-slate-800'
-                                          }`}
-                                        >
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              updateStage(stage.id, {
-                                                proximalGoals: stage.proximalGoals.map(g =>
-                                                  g.id === goal.id
-                                                    ? { ...g, completed: !g.completed }
-                                                    : g
-                                                )
-                                              })
-                                            }
-                                            className="shrink-0"
-                                          >
-                                            {goal.completed ? (
-                                              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                                            ) : (
-                                              <Circle className="w-4 h-4 text-slate-500 hover:text-rose-400" />
-                                            )}
-                                          </button>
+                                    return (
+                                      <div
+                                        key={goal.id}
+                                        className={`rounded-2xl border transition-colors ${
+                                          goal.completed
+                                            ? 'bg-emerald-500/5 border-emerald-500/20'
+                                            : 'bg-slate-950/85 border-slate-800 hover:border-slate-700'
+                                        }`}
+                                      >
+                                        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+                                          {/* Step Number Badge (steps mode) or Checkbox (actions mode) */}
+                                          {mode === 'steps' ? (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStage(stage.id, {
+                                                  proximalGoals: stage.proximalGoals.map(g =>
+                                                    g.id === goal.id ? { ...g, completed: !g.completed } : g
+                                                  )
+                                                })
+                                              }
+                                              title={goal.completed ? 'Mark step incomplete' : 'Mark step done'}
+                                              className={`w-6 h-6 rounded-lg font-mono text-[11px] font-extrabold flex items-center justify-center shrink-0 transition-all ${
+                                                goal.completed
+                                                  ? 'bg-emerald-500 text-slate-950'
+                                                  : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35'
+                                              }`}
+                                            >
+                                              {goal.completed ? <Check className="w-3.5 h-3.5" /> : gIdx + 1}
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStage(stage.id, {
+                                                  proximalGoals: stage.proximalGoals.map(g =>
+                                                    g.id === goal.id ? { ...g, completed: !g.completed } : g
+                                                  )
+                                                })
+                                              }
+                                              title={goal.completed ? 'Mark action incomplete' : 'Mark action done'}
+                                              className="shrink-0"
+                                            >
+                                              {goal.completed ? (
+                                                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                                              ) : (
+                                                <Circle className="w-4 h-4 text-slate-500 hover:text-amber-400" />
+                                              )}
+                                            </button>
+                                          )}
+
                                           <input
                                             type="text"
                                             value={goal.text}
@@ -2105,13 +2106,72 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                 )
                                               })
                                             }
-                                            className={`flex-1 min-w-0 bg-transparent text-xs focus:outline-none ${
+                                            className={`flex-1 min-w-[160px] bg-transparent text-xs sm:text-sm focus:outline-none ${
                                               goal.completed
                                                 ? 'line-through text-slate-500'
-                                                : 'text-slate-200'
+                                                : 'text-slate-100 font-medium'
                                             }`}
                                           />
-                                          <div className="flex items-center space-x-1 shrink-0">
+
+                                          <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                            {/* Reorder arrows */}
+                                            <button
+                                              type="button"
+                                              onClick={() => handleMoveGoalInStage(stage.id, gIdx, -1)}
+                                              disabled={gIdx === 0}
+                                              title="Move up"
+                                              className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                            >
+                                              <ArrowUp className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleMoveGoalInStage(stage.id, gIdx, 1)}
+                                              disabled={gIdx === stage.proximalGoals.length - 1}
+                                              title="Move down"
+                                              className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                            >
+                                              <ArrowDown className="w-3 h-3" />
+                                            </button>
+
+                                            {/* Break down into sub-items */}
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setOpenSubDraftKey(prev => ({ ...prev, [subKey]: !prev[subKey] }))
+                                              }
+                                              title="Break this down into sub-actions / sub-steps"
+                                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                showSubInput || subs.length > 0
+                                                  ? 'bg-slate-800 text-slate-200 border-slate-700'
+                                                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                                              }`}
+                                            >
+                                              + Sub{subs.length > 0 ? ` (${subs.length})` : ''}
+                                            </button>
+
+                                            {/* Move to another section when 2+ sections exist */}
+                                            {otherSections.length > 0 && (
+                                              <select
+                                                value=""
+                                                onChange={e => {
+                                                  if (e.target.value) {
+                                                    handleMoveGoalToSection(stage.id, goal.id, e.target.value);
+                                                  }
+                                                }}
+                                                title="Move item to another section (e.g. from Action Cluster to Chronological Steps)"
+                                                className="rounded-md bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[82px]"
+                                              >
+                                                <option value="">Move →</option>
+                                                {otherSections.map(os => (
+                                                  <option key={os.id} value={os.id} className="bg-slate-950 text-slate-200">
+                                                    {os.title}
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            )}
+
+                                            {/* Pull to Calendar Plans (Quarter / Month / Week) */}
                                             <button
                                               type="button"
                                               onClick={() => handlePullGoalToQuarter(goal.text, goalLinks)}
@@ -2123,7 +2183,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
                                                 inQuarter
                                                   ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
-                                                  : 'bg-slate-950 text-cyan-400 border-slate-800 hover:border-cyan-500/40'
+                                                  : 'bg-slate-900 text-cyan-400 border-slate-800 hover:border-cyan-500/40'
                                               }`}
                                             >
                                               {inQuarter ? `✓ ${activeQuarterKey.slice(5)}` : `+ ${activeQuarterKey.slice(5)}`}
@@ -2139,7 +2199,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                               className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
                                                 inMonth
                                                   ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
-                                                  : 'bg-slate-950 text-purple-400 border-slate-800 hover:border-purple-500/40'
+                                                  : 'bg-slate-900 text-purple-400 border-slate-800 hover:border-purple-500/40'
                                               }`}
                                             >
                                               {inMonth ? '✓ Mo' : '+ Mo'}
@@ -2153,41 +2213,200 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                     ? `In Week ${activeWeeklyPlan.weekNumber} — open Weekly Plan`
                                                     : `Pull into Week ${activeWeeklyPlan.weekNumber}`
                                                 }
-                                                className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
                                                   inWeek
-                                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                                    : 'bg-slate-950 text-amber-400 border-amber-500/30 hover:bg-amber-500/15'
-                                              }`}
+                                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                                                    : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                                                }`}
+                                              >
+                                                {inWeek ? `✓ W${activeWeeklyPlan.weekNumber}` : `+ W${activeWeeklyPlan.weekNumber}`}
+                                              </button>
+                                            )}
+
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateStage(stage.id, {
+                                                  proximalGoals: stage.proximalGoals.filter(g => g.id !== goal.id)
+                                                })
+                                              }
+                                              title="Remove item"
+                                              className="p-1 rounded text-slate-500 hover:text-rose-400 transition-colors"
                                             >
-                                              {!inWeek && <ArrowDownToLine className="w-2.5 h-2.5" />}
-                                              <span>{inWeek ? `✓ W${activeWeeklyPlan.weekNumber}` : `+ W${activeWeeklyPlan.weekNumber}`}</span>
+                                              <Trash2 className="w-3.5 h-3.5" />
                                             </button>
+                                          </div>
+                                        </div>
+
+                                        {/* Nested Sub-Actions / Sub-Steps */}
+                                        {(subs.length > 0 || showSubInput) && (
+                                          <div className="pl-9 pr-3 pb-2.5 pt-1 border-t border-slate-800/60 space-y-1.5">
+                                            {subs.map(sub => {
+                                              const subInWeek = isGoalInActiveWeek(sub.text, sub.id);
+                                              return (
+                                                <div
+                                                  key={sub.id}
+                                                  className="flex items-center gap-2 py-0.5 text-xs"
+                                                >
+                                                  <CornerDownRight className="w-3 h-3 text-slate-600 shrink-0" />
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateStage(stage.id, {
+                                                        proximalGoals: stage.proximalGoals.map(g =>
+                                                          g.id === goal.id
+                                                            ? {
+                                                                ...g,
+                                                                subSteps: (g.subSteps || []).map(s =>
+                                                                  s.id === sub.id
+                                                                    ? { ...s, completed: !s.completed }
+                                                                    : s
+                                                                )
+                                                              }
+                                                            : g
+                                                        )
+                                                      })
+                                                    }
+                                                    className="shrink-0"
+                                                  >
+                                                    {sub.completed ? (
+                                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                                    ) : (
+                                                      <Circle className="w-3.5 h-3.5 text-slate-500 hover:text-amber-400" />
+                                                    )}
+                                                  </button>
+                                                  <input
+                                                    type="text"
+                                                    value={sub.text}
+                                                    onChange={e =>
+                                                      updateStage(stage.id, {
+                                                        proximalGoals: stage.proximalGoals.map(g =>
+                                                          g.id === goal.id
+                                                            ? {
+                                                                ...g,
+                                                                subSteps: (g.subSteps || []).map(s =>
+                                                                  s.id === sub.id
+                                                                    ? { ...s, text: e.target.value }
+                                                                    : s
+                                                                )
+                                                              }
+                                                            : g
+                                                        )
+                                                      })
+                                                    }
+                                                    className={`flex-1 min-w-0 bg-transparent text-xs focus:outline-none ${
+                                                      sub.completed
+                                                        ? 'line-through text-slate-500'
+                                                        : 'text-slate-300'
+                                                    }`}
+                                                  />
+                                                  {activeWeeklyPlan && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        handlePullGoalToWeek(sub.text, {
+                                                          strategyPlanId: activePlan.id,
+                                                          strategyStageId: stage.id,
+                                                          strategyGoalId: sub.id,
+                                                          sourceLabel: `${activePlan.title} · ${goal.text.slice(0, 24)}`,
+                                                          completed: sub.completed
+                                                        })
+                                                      }
+                                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
+                                                        subInWeek
+                                                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                                                          : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                                                      }`}
+                                                    >
+                                                      {subInWeek
+                                                        ? `✓ W${activeWeeklyPlan.weekNumber}`
+                                                        : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                    </button>
+                                                  )}
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      updateStage(stage.id, {
+                                                        proximalGoals: stage.proximalGoals.map(g =>
+                                                          g.id === goal.id
+                                                            ? {
+                                                                ...g,
+                                                                subSteps: (g.subSteps || []).filter(
+                                                                  s => s.id !== sub.id
+                                                                )
+                                                              }
+                                                            : g
+                                                        )
+                                                      })
+                                                    }
+                                                    className="p-0.5 text-slate-600 hover:text-rose-400 shrink-0"
+                                                    title="Remove sub-step"
+                                                  >
+                                                    <Trash2 className="w-3 h-3" />
+                                                  </button>
+                                                </div>
+                                              );
+                                            })}
+
+                                            {showSubInput && (
+                                              <form
+                                                onSubmit={e => handleAddSubStep(stage.id, goal.id, e)}
+                                                className="flex items-center gap-1.5 pt-1"
+                                              >
+                                                <input
+                                                  type="text"
+                                                  value={subGoalDrafts[subKey] || ''}
+                                                  onChange={e =>
+                                                    setSubGoalDrafts(prev => ({
+                                                      ...prev,
+                                                      [subKey]: e.target.value
+                                                    }))
+                                                  }
+                                                  onPaste={e => {
+                                                    const pasted = e.clipboardData.getData('text');
+                                                    if (pasted.includes('\n')) {
+                                                      e.preventDefault();
+                                                      const items = parseBulkLines(pasted);
+                                                      if (items.length > 0) {
+                                                        const now = Date.now();
+                                                        const additions = items.map((text, sIdx) => ({
+                                                          id: `pgs_${now}_${sIdx}_${Math.random().toString(36).slice(2, 6)}`,
+                                                          text,
+                                                          completed: false
+                                                        }));
+                                                        updateStage(stage.id, {
+                                                          proximalGoals: stage.proximalGoals.map(g =>
+                                                            g.id === goal.id
+                                                              ? { ...g, subSteps: [...(g.subSteps || []), ...additions] }
+                                                              : g
+                                                          )
+                                                        });
+                                                      }
+                                                    }
+                                                  }}
+                                                  placeholder="Add sub-action / sub-step (Enter or paste multiple lines)..."
+                                                  className="flex-1 bg-slate-900 border border-slate-800 focus:border-amber-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
+                                                />
+                                                <button
+                                                  type="submit"
+                                                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold"
+                                                >
+                                                  Add
+                                                </button>
+                                              </form>
                                             )}
                                           </div>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              updateStage(stage.id, {
-                                                proximalGoals: stage.proximalGoals.filter(
-                                                  g => g.id !== goal.id
-                                                )
-                                              })
-                                            }
-                                            className="shrink-0 text-slate-600 opacity-0 group-hover:opacity-100 hover:text-rose-400 transition-opacity"
-                                            title="Remove proximal goal"
-                                          >
-                                            <Trash2 className="w-3.5 h-3.5" />
-                                          </button>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
 
+                              {/* Quick Add (Supports typing 1 item OR pasting multi-line paper list!) */}
                               <form
                                 onSubmit={e => handleAddProximalGoal(stage.id, e)}
-                                className="flex items-center gap-1.5 pt-1"
+                                className="flex items-center gap-2 pt-1"
                               >
                                 <input
                                   type="text"
@@ -2195,221 +2414,86 @@ export const StrategyRoadmapsView: React.FC = () => {
                                   onChange={e =>
                                     setGoalDrafts(prev => ({ ...prev, [stage.id]: e.target.value }))
                                   }
-                                  placeholder="Add proximal goal milestone..."
-                                  className="flex-1 min-w-0 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-rose-500/40"
+                                  onPaste={e => {
+                                    const pasted = e.clipboardData.getData('text');
+                                    if (pasted.includes('\n')) {
+                                      e.preventDefault();
+                                      addGoalLinesToStage(stage.id, pasted);
+                                    }
+                                  }}
+                                  placeholder={
+                                    mode === 'steps'
+                                      ? `Add Step #${stage.proximalGoals.length + 1} (or paste a multi-line list)...`
+                                      : 'Add an action leading to the outcome (or paste a multi-line list)...'
+                                  }
+                                  className="flex-1 bg-slate-950 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none"
                                 />
                                 <button
                                   type="submit"
-                                  disabled={!(goalDrafts[stage.id] || '').trim()}
-                                  className="px-2.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 text-xs font-bold disabled:opacity-40"
+                                  className="inline-flex items-center space-x-1 px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-extrabold transition-colors shrink-0"
                                 >
                                   <Plus className="w-3.5 h-3.5" />
+                                  <span>{mode === 'steps' ? 'Add Step' : 'Add Action'}</span>
                                 </button>
                               </form>
                             </div>
+                          )}
 
-                            {/* 2. WHAT IT LOOKS LIKE */}
-                            <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-4 space-y-2.5">
-                              <label className="inline-flex items-center space-x-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>What It Looks Like</span>
-                              </label>
-                              <textarea
-                                rows={6}
-                                value={stage.whatItLooksLike}
-                                onChange={e =>
-                                  updateStage(stage.id, { whatItLooksLike: e.target.value })
-                                }
-                                placeholder="- Clear entry and exit parameters&#10;- Repeatable tasks & obvious course correction&#10;- Concrete observable signals of this stage..."
-                                className="w-full bg-slate-900/70 border border-slate-800 focus:border-amber-500/50 rounded-xl p-3 text-xs sm:text-sm text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
-                              />
-                              {activeWeeklyPlan && parseLookLines(stage.whatItLooksLike).length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/70">
-                                  <span className="text-[10px] font-bold text-slate-500">
-                                    Pull to W{activeWeeklyPlan.weekNumber}:
-                                  </span>
-                                  {parseLookLines(stage.whatItLooksLike).map((line, lIdx) => {
-                                    const inWeek = isGoalInActiveWeek(line);
-                                    return (
-                                      <button
-                                        key={lIdx}
-                                        type="button"
-                                        onClick={() =>
-                                          handlePullGoalToWeek(line, {
-                                            strategyPlanId: activePlan.id,
-                                            strategyStageId: stage.id,
-                                            sourceLabel: `${activePlan.title} · Stage ${idx}`
-                                          })
-                                        }
-                                        title={inWeek ? `Already in Week ${activeWeeklyPlan.weekNumber}` : `Pull "${line}" into Week ${activeWeeklyPlan.weekNumber}`}
-                                        className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold max-w-[220px] transition-colors ${
-                                          inWeek
-                                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                            : 'bg-slate-900 hover:bg-amber-500/15 text-slate-300 hover:text-amber-300 border-slate-800 hover:border-amber-500/30'
-                                        }`}
-                                      >
-                                        <span className="shrink-0 font-bold">{inWeek ? '✓' : '+'}</span>
-                                        <span className="truncate">{line}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
+                          {/* Optional Extra / Legacy Details Drawer (Hidden unless opened — preserves all legacy fields) */}
+                          {detailsOpen && (
+                            <div className="pt-4 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
+                                <label className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 block">
+                                  Done / Completion Criterion (Optional)
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={stage.gateCriterion}
+                                  onChange={e => updateStage(stage.id, { gateCriterion: e.target.value })}
+                                  placeholder="How do you know this section is truly complete?"
+                                  className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y"
+                                />
+                              </div>
+                              <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
+                                <label className="text-[10px] font-extrabold uppercase tracking-wider text-orange-400 block">
+                                  Boundary / Not Now (Optional)
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={stage.notPossibleUntil}
+                                  onChange={e => updateStage(stage.id, { notPossibleUntil: e.target.value })}
+                                  placeholder="What is off-limits or deferred until this works?"
+                                  className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y"
+                                />
+                              </div>
+                              {(stage.whatItLooksLike.trim() || stage.dayInALife.trim()) && (
+                                <>
+                                  <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
+                                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                                      Observable Reality Notes
+                                    </label>
+                                    <textarea
+                                      rows={3}
+                                      value={stage.whatItLooksLike}
+                                      onChange={e => updateStage(stage.id, { whatItLooksLike: e.target.value })}
+                                      className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none resize-y"
+                                    />
+                                  </div>
+                                  <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
+                                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">
+                                      Day in a Life (Legacy)
+                                    </label>
+                                    <textarea
+                                      rows={3}
+                                      value={stage.dayInALife}
+                                      onChange={e => updateStage(stage.id, { dayInALife: e.target.value })}
+                                      className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none resize-y"
+                                    />
+                                  </div>
+                                </>
                               )}
                             </div>
-
-                            {/* 3. WHAT ISN'T POSSIBLE UNTIL THEN (DISCIPLINE GUARDRAIL) */}
-                            <div className="rounded-2xl bg-slate-950/80 border border-rose-500/20 p-4 space-y-2">
-                              <label className="inline-flex items-center space-x-1.5 text-[11px] font-extrabold uppercase tracking-wider text-orange-400">
-                                <ShieldAlert className="w-3.5 h-3.5" />
-                                <span>What Isn&apos;t Possible Until Then</span>
-                              </label>
-                              <textarea
-                                rows={4}
-                                value={stage.notPossibleUntil}
-                                onChange={e =>
-                                  updateStage(stage.id, { notPossibleUntil: e.target.value })
-                                }
-                                placeholder="Strict boundary: what you will NOT work on or unlock until this stage's gate is passed..."
-                                className="w-full bg-slate-900/70 border border-slate-800 focus:border-orange-500/50 rounded-xl p-3 text-xs sm:text-sm text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
-                              />
-                            </div>
-
-                            {/* 4. DAY IN A LIFE */}
-                            <div className="rounded-2xl bg-slate-950/80 border border-emerald-500/20 p-4 space-y-2">
-                              <label className="inline-flex items-center space-x-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">
-                                <Sun className="w-3.5 h-3.5" />
-                                <span>Day in a Life</span>
-                              </label>
-                              <textarea
-                                rows={4}
-                                value={stage.dayInALife}
-                                onChange={e => updateStage(stage.id, { dayInALife: e.target.value })}
-                                placeholder="Write a vivid story of what an ordinary day looks and feels like inside this stage..."
-                                className="w-full bg-slate-900/70 border border-slate-800 focus:border-emerald-500/50 rounded-xl p-3 text-xs sm:text-sm text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
-                              />
-                            </div>
-                          </div>
-
-                          {/* 5. THE GATE BANNER (Unlocks Next Stage) */}
-                          <div
-                            className={`rounded-2xl border-2 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all ${
-                              stage.gatePassed
-                                ? 'bg-emerald-500/10 border-emerald-500/40'
-                                : 'bg-slate-950 border-slate-700/90'
-                            }`}
-                          >
-                            <div className="flex-1 min-w-0 space-y-1.5">
-                              <div className="flex items-center space-x-2">
-                                {stage.gatePassed ? (
-                                  <Unlock className="w-4 h-4 text-emerald-400 shrink-0" />
-                                ) : (
-                                  <Lock className="w-4 h-4 text-amber-400 shrink-0" />
-                                )}
-                                <span
-                                  className={`text-[11px] font-extrabold uppercase tracking-widest ${
-                                    stage.gatePassed ? 'text-emerald-300' : 'text-amber-400'
-                                  }`}
-                                >
-                                  Gate{' '}
-                                  {nextStage
-                                    ? `→ Unlocks "${nextStage.title}"`
-                                    : '(Final Stage Completion Criterion)'}
-                                </span>
-                              </div>
-                              <textarea
-                                rows={2}
-                                value={stage.gateCriterion}
-                                onChange={e =>
-                                  updateStage(stage.id, { gateCriterion: e.target.value })
-                                }
-                                placeholder="Exact objective proof required to pass this Gate and move to the next stage..."
-                                className="w-full bg-slate-900/80 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium text-slate-100 placeholder-slate-600 focus:outline-none resize-y"
-                              />
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              {activeWeeklyPlan && stage.gateCriterion.trim().length > 0 && (() => {
-                                const gateInWeek = isGoalInActiveWeek(stage.gateCriterion.trim());
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handlePullGoalToWeek(stage.gateCriterion.trim(), {
-                                        strategyPlanId: activePlan.id,
-                                        strategyStageId: stage.id,
-                                        sourceLabel: `${activePlan.title} · Stage ${idx} Gate`
-                                      })
-                                    }
-                                    className={`inline-flex items-center space-x-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-all active:scale-95 ${
-                                      gateInWeek
-                                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                                        : 'bg-slate-900 hover:bg-amber-500/15 text-amber-300 border-amber-500/35'
-                                    }`}
-                                    title={
-                                      gateInWeek
-                                        ? `In Week ${activeWeeklyPlan.weekNumber} — click to open Weekly Plan`
-                                        : `Pull this Gate criterion into Week ${activeWeeklyPlan.weekNumber} goals`
-                                    }
-                                  >
-                                    {!gateInWeek && <ArrowDownToLine className="w-3.5 h-3.5" />}
-                                    <span>{gateInWeek ? `✓ In W${activeWeeklyPlan.weekNumber}` : `+ Week ${activeWeeklyPlan.weekNumber}`}</span>
-                                  </button>
-                                );
-                              })()}
-
-                              <button
-                                type="button"
-                                disabled={isLocked && !stage.gatePassed}
-                                onClick={() => {
-                                  const nextPassed = !stage.gatePassed;
-                                  updateActivePlan({
-                                    stages: activePlan.stages.map((s, sIdx) => {
-                                      if (s.id === stage.id) {
-                                        return {
-                                          ...s,
-                                          gatePassed: nextPassed,
-                                          gatePassedAt: nextPassed ? todayDate : undefined
-                                        };
-                                      }
-                                      if (nextPassed && sIdx === idx + 1 && !s.startedAt) {
-                                        return { ...s, startedAt: todayDate };
-                                      }
-                                      return s;
-                                    })
-                                  });
-                                }}
-                                title={
-                                  isLocked && !stage.gatePassed
-                                    ? `Pass Stage ${idx - 1}'s gate first`
-                                    : undefined
-                                }
-                                className={`shrink-0 flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl text-xs font-extrabold border transition-all ${
-                                  isLocked && !stage.gatePassed
-                                    ? 'bg-slate-900/60 text-slate-600 border-slate-800 cursor-not-allowed'
-                                    : stage.gatePassed
-                                    ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20 active:scale-95'
-                                    : 'bg-slate-900 hover:bg-slate-800 text-amber-300 border-amber-500/40 active:scale-95'
-                                }`}
-                              >
-                                {stage.gatePassed ? (
-                                  <>
-                                    <CheckCircle2 className="w-4 h-4" />
-                                    <span>Gate Passed</span>
-                                  </>
-                                ) : isLocked ? (
-                                  <>
-                                    <Lock className="w-4 h-4" />
-                                    <span>Locked</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Unlock className="w-4 h-4" />
-                                    <span>Pass Gate</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          </div>
+                          )}
                         </div>
                       )}
                     </article>
@@ -2417,15 +2501,33 @@ export const StrategyRoadmapsView: React.FC = () => {
                 })}
               </div>
 
-              {/* Bottom Add Next Stage Button */}
-              <button
-                type="button"
-                onClick={handleAddStage}
-                className="w-full py-3.5 rounded-2xl border-2 border-dashed border-slate-800 hover:border-amber-500/40 bg-slate-900/40 hover:bg-slate-900/80 text-xs font-extrabold text-slate-400 hover:text-amber-300 flex items-center justify-center space-x-2 transition-all"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Stage {activePlan.stages.length} to &quot;{activePlan.title}&quot;</span>
-              </button>
+              {/* Bottom Add Section Bar */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleAddSection('actions')}
+                  className="py-3 rounded-2xl border border-dashed border-slate-800 hover:border-amber-500/40 bg-slate-900/40 hover:bg-slate-900/80 text-xs font-extrabold text-slate-400 hover:text-amber-300 flex items-center justify-center space-x-2 transition-all"
+                >
+                  <List className="w-4 h-4" />
+                  <span>+ Action Cluster</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddSection('steps')}
+                  className="py-3 rounded-2xl border border-dashed border-slate-800 hover:border-cyan-500/40 bg-slate-900/40 hover:bg-slate-900/80 text-xs font-extrabold text-slate-400 hover:text-cyan-300 flex items-center justify-center space-x-2 transition-all"
+                >
+                  <ListOrdered className="w-4 h-4" />
+                  <span>+ Chronological Steps</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddSection('notes')}
+                  className="py-3 rounded-2xl border border-dashed border-slate-800 hover:border-slate-600 bg-slate-900/40 hover:bg-slate-900/80 text-xs font-extrabold text-slate-400 hover:text-slate-200 flex items-center justify-center space-x-2 transition-all"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>+ Paper Notes</span>
+                </button>
+              </div>
             </>
           )}
         </section>

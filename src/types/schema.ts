@@ -401,24 +401,30 @@ export interface AllowanceItem {
   updatedAt?: string;
 }
 
+export type StrategySectionMode = 'actions' | 'steps' | 'notes';
+
 export interface StrategyProximalGoal {
   id: string;
   text: string;
   completed: boolean;
+  note?: string; // Optional concise note/spec for this action or step
+  subSteps?: StrategyProximalGoal[]; // Nested sub-actions / sub-steps as clarity grows
 }
 
 export interface StrategyStage {
   id: string;
-  title: string;             // e.g. "Stage 0: Learn before you trade"
-  systemState: string;       // e.g. "System set up"
+  title: string;             // Section title (e.g. "Actions toward outcome", "Launch Steps")
+  mode?: StrategySectionMode; // 'actions' = unordered cluster, 'steps' = chronological 1→2→3, 'notes' = freeform paper scratchpad
+  notesBody?: string;        // Freeform notes / paper transcription text
+  systemState: string;       // Optional legacy tag
   proximalGoals: StrategyProximalGoal[];
-  whatItLooksLike: string;   // Observable reality bullets
-  notPossibleUntil: string;  // Discipline boundary / off-limits until gate is passed
-  dayInALife: string;        // Vivid story of how a typical day looks and feels
-  gateCriterion: string;     // Exact gate proof required to unlock the next stage
+  whatItLooksLike: string;   // Optional details
+  notPossibleUntil: string;  // Optional boundary
+  dayInALife: string;        // Optional legacy narrative
+  gateCriterion: string;     // Optional completion criterion
   gatePassed: boolean;
-  gatePassedAt?: string;     // YYYY-MM-DD when gate was marked passed
-  startedAt?: string;        // YYYY-MM-DD when stage became active (for velocity tracking)
+  gatePassedAt?: string;     // YYYY-MM-DD when marked done
+  startedAt?: string;        // YYYY-MM-DD
 }
 
 export interface StrategyPivotLog {
@@ -434,6 +440,7 @@ export type StrategyPlanPriority = 1 | 2 | 3 | 4; // 1 = P1 Primary, 2 = P2 High
 export interface StrategyPlan {
   id: string;
   title: string;             // e.g. "Trading Strategy"
+  targetOutcome?: string;    // Concrete outcome all actions/steps lead to
   description?: string;
   activationCondition?: string; // Trigger/gate parameter required before activating a possible/shelved roadmap
   priority?: StrategyPlanPriority;

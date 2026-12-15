@@ -2357,14 +2357,32 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (stageHits.length === 0) return st;
         let stageChanged = false;
         const nextGoals = st.proximalGoals.map(pg => {
+          let nextPg = pg;
           const hit = stageHits.find(g => g.strategyGoalId === pg.id);
           if (hit && pg.completed !== hit.completed) {
             stageChanged = true;
             planChanged = true;
             anyChanged = true;
-            return { ...pg, completed: hit.completed };
+            nextPg = { ...nextPg, completed: hit.completed };
           }
-          return pg;
+          if (nextPg.subSteps && nextPg.subSteps.length > 0) {
+            let subChanged = false;
+            const nextSubs = nextPg.subSteps.map(sub => {
+              const subHit = stageHits.find(g => g.strategyGoalId === sub.id);
+              if (subHit && sub.completed !== subHit.completed) {
+                subChanged = true;
+                stageChanged = true;
+                planChanged = true;
+                anyChanged = true;
+                return { ...sub, completed: subHit.completed };
+              }
+              return sub;
+            });
+            if (subChanged) {
+              nextPg = { ...nextPg, subSteps: nextSubs };
+            }
+          }
+          return nextPg;
         });
         return stageChanged ? { ...st, proximalGoals: nextGoals } : st;
       });
@@ -2541,7 +2559,15 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     for (const sp of allStrategyPlans || []) {
       if (sp.status === 'not_pursuing') continue;
       for (const stage of sp.stages || []) {
-        if (stage.proximalGoals?.some(pg => pg.text.trim().toLowerCase() === normText)) return true;
+        if (
+          stage.proximalGoals?.some(
+            pg =>
+              pg.text.trim().toLowerCase() === normText ||
+              pg.subSteps?.some(sub => sub.text.trim().toLowerCase() === normText)
+          )
+        ) {
+          return true;
+        }
       }
     }
     return false;
@@ -3288,13 +3314,18 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (prevPlan) {
       const nextStageIds = new Set((plan.stages || []).map(s => s.id));
       const nextGoalIds = new Set(
-        (plan.stages || []).flatMap(s => (s.proximalGoals || []).map(g => g.id))
+        (plan.stages || []).flatMap(s =>
+          (s.proximalGoals || []).flatMap(g => [g.id, ...(g.subSteps || []).map(sub => sub.id)])
+        )
       );
       const removedIds: string[] = [];
       (prevPlan.stages || []).forEach(s => {
         if (s.id && !nextStageIds.has(s.id)) removedIds.push(s.id);
         (s.proximalGoals || []).forEach(g => {
           if (g.id && !nextGoalIds.has(g.id)) removedIds.push(g.id);
+          (g.subSteps || []).forEach(sub => {
+            if (sub.id && !nextGoalIds.has(sub.id)) removedIds.push(sub.id);
+          });
         });
       });
       if (removedIds.length > 0) recordDeletedIds(removedIds);
@@ -3311,11 +3342,14 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     clearDeletedId(updatedPlan.id);
     commitStrategyPlans(next);
 
-    // Two-way sync: if any proximal goal's completion toggled in the Roadmap, sync linked Weekly goals & sub-goals
+    // Two-way sync: if any proximal goal or sub-step completion toggled in the Roadmap, sync linked Weekly goals & sub-goals
     if (prevPlan) {
       const prevGoalDone = new Map<string, boolean>();
       (prevPlan.stages || []).forEach(st => {
-        (st.proximalGoals || []).forEach(g => prevGoalDone.set(g.id, g.completed));
+        (st.proximalGoals || []).forEach(g => {
+          prevGoalDone.set(g.id, g.completed);
+          (g.subSteps || []).forEach(sub => prevGoalDone.set(sub.id, sub.completed));
+        });
       });
       const toggledGoals = new Map<string, boolean>();
       (updatedPlan.stages || []).forEach(st => {
@@ -3324,6 +3358,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (prevVal !== undefined && prevVal !== g.completed) {
             toggledGoals.set(g.id, g.completed);
           }
+          (g.subSteps || []).forEach(sub => {
+            const prevSubVal = prevGoalDone.get(sub.id);
+            if (prevSubVal !== undefined && prevSubVal !== sub.completed) {
+              toggledGoals.set(sub.id, sub.completed);
+            }
+          });
         });
       });
 
@@ -5950,7 +5990,26 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const mergedStages = (primary.stages || []).map(ps => {
           const match = (secondary.stages || []).find(ss => ss.id === ps.id);
           if (!match) return ps;
-          const mergedGoals = [...(ps.proximalGoals || [])];
+          const mergedGoals = (ps.proximalGoals || []).map(pg => {
+            const sgMatch = (match.proximalGoals || []).find(sg => sg.id === pg.id);
+            if (!sgMatch) return pg;
+            const mergedSubs = [...(pg.subSteps || [])];
+            const subIds = new Set(mergedSubs.map(sub => sub.id));
+            (sgMatch.subSteps || []).forEach(ssub => {
+              const delMs = Date.parse(mergedDeletedIds[ssub.id] || '') || 0;
+              if (delMs > 0 && delMs >= secondaryTime) return;
+              if (!subIds.has(ssub.id)) {
+                mergedSubs.push(ssub);
+                subIds.add(ssub.id);
+                needsCloudPush = true;
+              }
+            });
+            return {
+              ...pg,
+              note: pg.note !== undefined ? pg.note : sgMatch.note,
+              ...(mergedSubs.length > 0 ? { subSteps: mergedSubs } : {})
+            };
+          });
           const gIds = new Set(mergedGoals.map(g => g.id));
           (match.proximalGoals || []).forEach(sg => {
             const delMs = Date.parse(mergedDeletedIds[sg.id] || '') || 0;
@@ -5963,6 +6022,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           });
           return {
             ...ps,
+            mode: ps.mode || match.mode,
+            notesBody: ps.notesBody !== undefined ? ps.notesBody : match.notesBody,
             proximalGoals: mergedGoals,
             whatItLooksLike: ps.whatItLooksLike?.trim() ? ps.whatItLooksLike : match.whatItLooksLike || '',
             notPossibleUntil: ps.notPossibleUntil?.trim() ? ps.notPossibleUntil : match.notPossibleUntil || '',
@@ -5989,6 +6050,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         return {
           ...primary,
+          targetOutcome:
+            primary.targetOutcome !== undefined ? primary.targetOutcome : secondary.targetOutcome,
           description: primary.description !== undefined ? primary.description : secondary.description || '',
           activationCondition:
             primary.activationCondition !== undefined
