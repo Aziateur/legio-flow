@@ -1,0 +1,1082 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useStorage } from '../../context/StorageContext';
+import {
+  SystemFlagEntry,
+  SystemFlagSeverity,
+  SystemFlagStatus
+} from '../../types/schema';
+import {
+  Flag,
+  X,
+  Clock,
+  MapPin,
+  Copy,
+  Check,
+  Plus,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Sparkles,
+  AlertTriangle,
+  Edit3
+} from 'lucide-react';
+
+interface SystemFlagModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  initialTab?: 'capture' | 'ledger';
+}
+
+const SEVERITY_META: Record<
+  SystemFlagSeverity,
+  {
+    label: string;
+    hint: string;
+    activeCls: string;
+    badgeCls: string;
+  }
+> = {
+  feels_off: {
+    label: 'Feels Off',
+    hint: 'Subtle gut signal — something feels unnatural or slightly misaligned',
+    activeCls: 'bg-amber-500/20 text-amber-300 border-amber-500/45',
+    badgeCls: 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+  },
+  fighting_me: {
+    label: 'Fighting Me',
+    hint: 'The system is adding friction or forcing the wrong structure',
+    activeCls: 'bg-orange-500/20 text-orange-300 border-orange-500/45',
+    badgeCls: 'bg-orange-500/15 text-orange-300 border-orange-500/35'
+  },
+  deeply_wrong: {
+    label: 'Deeply Wrong',
+    hint: 'Structural flaw in how the system itself is designed',
+    activeCls: 'bg-rose-500/20 text-rose-300 border-rose-500/45',
+    badgeCls: 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+  }
+};
+
+const STATUS_META: Record<
+  SystemFlagStatus,
+  { label: string; badgeCls: string }
+> = {
+  open: {
+    label: 'Open',
+    badgeCls: 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+  },
+  investigating: {
+    label: 'Investigating',
+    badgeCls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+  },
+  resolved: {
+    label: 'Redesigned',
+    badgeCls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+  },
+  dismissed: {
+    label: 'Dismissed',
+    badgeCls: 'bg-slate-800 text-slate-400 border-slate-700'
+  }
+};
+
+const FEEL_CHIPS = [
+  "Doesn't fit how I think",
+  'Feels rigid / forced',
+  'Score / metric feels fake',
+  'Paper → app mismatch',
+  'Too much friction',
+  'Noisy / cluttered',
+  'Missing a vital piece',
+  'Pushes wrong behavior'
+];
+
+const STATE_CHIPS = [
+  'Mid-planning',
+  'Mid-review',
+  'Translating from paper',
+  'Low energy / recovering',
+  'Rushed / pressured',
+  'After a session',
+  'Keeps repeating'
+];
+
+const PLANNING_SUBTAB_LABELS: Record<string, string> = {
+  daily: 'Daily Plan',
+  weekly: 'Weekly Plan',
+  monthly: 'Monthly Plan',
+  quarterly: 'Quarterly Plan',
+  yearly: 'Yearly Plan',
+  roadmaps: 'Roadmaps'
+};
+
+const REVIEW_SUBTAB_LABELS: Record<string, string> = {
+  daily: 'Daily Review',
+  weekly: 'Weekly Review',
+  monthly: 'Monthly Review',
+  quarterly: 'Quarterly Review',
+  yearly: 'Yearly Review'
+};
+
+const formatNowTime = (): string => {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+const formatWeekdayShort = (isoDate: string): string => {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short' });
+};
+
+export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
+  isOpen,
+  onClose,
+  initialTab = 'capture'
+}) => {
+  const {
+    activeTab,
+    planningSubTab,
+    reviewSubTab,
+    todayDate,
+    selectedDate,
+    selectedWeekId,
+    weeklyPlans,
+    dailyEntries,
+    systemLevel,
+    activeGwsTimer,
+    systemFlags,
+    addSystemFlag,
+    updateSystemFlag,
+    recordSystemFlagRecurrence,
+    deleteSystemFlag
+  } = useStorage();
+
+  const liveArea = useMemo(() => {
+    if (activeTab === 'planning') {
+      return `Planning Hub → ${PLANNING_SUBTAB_LABELS[planningSubTab] || planningSubTab}`;
+    }
+    if (activeTab === 'review') {
+      return `Review Hub → ${REVIEW_SUBTAB_LABELS[reviewSubTab] || reviewSubTab}`;
+    }
+    if (activeTab === 'checklist') return 'Checklist & Reps Board';
+    if (activeTab === 'dashboard' || activeTab === 'matrix') return 'Dashboard';
+    if (activeTab === 'gws') return 'GWS Studio';
+    if (activeTab === 'templates') return 'Template Manager';
+    return 'LEGIO';
+  }, [activeTab, planningSubTab, reviewSubTab]);
+
+  const liveContextLine = useMemo(() => {
+    const parts: string[] = [];
+    parts.push(selectedDate === todayDate ? `Today (${todayDate})` : `Viewing ${selectedDate}`);
+    const wp = weeklyPlans[selectedWeekId];
+    if (wp) parts.push(`Week ${wp.weekNumber}`);
+    parts.push(systemLevel === 0 ? 'LVL 0 · Low Energy' : `LVL ${systemLevel}`);
+    const viewingEntry = dailyEntries[selectedDate];
+    if (viewingEntry?.isHibernationDay) parts.push('Hibernation Day');
+    if (activeGwsTimer?.taskName) parts.push(`GWS: "${activeGwsTimer.taskName}"`);
+    return parts.join(' · ');
+  }, [selectedDate, todayDate, weeklyPlans, selectedWeekId, systemLevel, dailyEntries, activeGwsTimer]);
+
+  const [tab, setTab] = useState<'capture' | 'ledger'>(initialTab);
+  const [whatFeelsOff, setWhatFeelsOff] = useState('');
+  const [doingWhat, setDoingWhat] = useState('');
+  const [severity, setSeverity] = useState<SystemFlagSeverity>('deeply_wrong');
+  const [feelTags, setFeelTags] = useState<string[]>([]);
+  const [stateTags, setStateTags] = useState<string[]>([]);
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [customArea, setCustomArea] = useState(liveArea);
+  const [customDate, setCustomDate] = useState(todayDate);
+  const [customTime, setCustomTime] = useState(formatNowTime);
+  const [customContext, setCustomContext] = useState(liveContextLine);
+  const [justSavedMsg, setJustSavedMsg] = useState<string | null>(null);
+  const [showQuickBump, setShowQuickBump] = useState(false);
+
+  // Ledger state
+  const [statusFilter, setStatusFilter] = useState<'open' | 'deeply_wrong' | 'resolved' | 'all'>('open');
+  const [areaFilter, setAreaFilter] = useState<string>('all');
+  const [expandedTimelineIds, setExpandedTimelineIds] = useState<Record<string, boolean>>({});
+  const [bumpingFlagId, setBumpingFlagId] = useState<string | null>(null);
+  const [bumpNote, setBumpNote] = useState('');
+  const [editingResId, setEditingResId] = useState<string | null>(null);
+  const [resDraft, setResDraft] = useState('');
+  const [copiedBrief, setCopiedBrief] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Re-stamp live context every time modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    setTab(initialTab);
+    setCustomArea(liveArea);
+    setCustomDate(todayDate);
+    setCustomTime(formatNowTime());
+    setCustomContext(liveContextLine);
+    setEditingMeta(false);
+    setJustSavedMsg(null);
+    if (initialTab === 'capture') {
+      setTimeout(() => textareaRef.current?.focus(), 40);
+    }
+  }, [isOpen, initialTab, liveArea, todayDate, liveContextLine]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
+  const openFlags = useMemo(
+    () => systemFlags.filter(f => f.status === 'open' || f.status === 'investigating'),
+    [systemFlags]
+  );
+
+  const uniqueAreas = useMemo(() => {
+    const set = new Set<string>();
+    systemFlags.forEach(f => {
+      if (f.area) set.add(f.area);
+    });
+    return Array.from(set).sort();
+  }, [systemFlags]);
+
+  const filteredFlags = useMemo(() => {
+    return systemFlags.filter(f => {
+      if (statusFilter === 'open' && f.status !== 'open' && f.status !== 'investigating') return false;
+      if (
+        statusFilter === 'deeply_wrong' &&
+        (f.severity !== 'deeply_wrong' || f.status === 'resolved' || f.status === 'dismissed')
+      ) {
+        return false;
+      }
+      if (statusFilter === 'resolved' && f.status !== 'resolved' && f.status !== 'dismissed') {
+        return false;
+      }
+      if (areaFilter !== 'all' && f.area !== areaFilter) return false;
+      return true;
+    });
+  }, [systemFlags, statusFilter, areaFilter]);
+
+  if (!isOpen) return null;
+
+  const toggleChip = (list: string[], val: string, setter: (next: string[]) => void) => {
+    setter(list.includes(val) ? list.filter(item => item !== val) : [...list, val]);
+  };
+
+  const handleSaveFlag = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!whatFeelsOff.trim()) return;
+    addSystemFlag({
+      whatFeelsOff: whatFeelsOff.trim(),
+      doingWhat: doingWhat.trim() || undefined,
+      severity,
+      area: customArea.trim() || liveArea,
+      contextLine: customContext.trim() || liveContextLine,
+      feelTags,
+      stateTags,
+      date: customDate || todayDate,
+      time: customTime || formatNowTime()
+    });
+    setWhatFeelsOff('');
+    setDoingWhat('');
+    setFeelTags([]);
+    setStateTags([]);
+    setJustSavedMsg(`Flagged in ${customArea.trim() || liveArea} · ${customTime || formatNowTime()}`);
+    setTimeout(() => setJustSavedMsg(null), 3000);
+  };
+
+  const handleBumpFlag = (flag: SystemFlagEntry, noteOverride?: string) => {
+    recordSystemFlagRecurrence(flag.id, {
+      date: todayDate,
+      time: formatNowTime(),
+      area: liveArea,
+      contextLine: liveContextLine,
+      doingWhat: (noteOverride ?? bumpNote).trim() || undefined
+    });
+    setBumpingFlagId(null);
+    setBumpNote('');
+    setJustSavedMsg(`Logged recurrence on "${flag.whatFeelsOff.slice(0, 42)}..."`);
+    setTimeout(() => setJustSavedMsg(null), 2600);
+  };
+
+  const handleCopyOpenBrief = () => {
+    const targets = openFlags.length > 0 ? openFlags : systemFlags;
+    const lines: string[] = [];
+    lines.push(`# LEGIO System Signals (${targets.length})`);
+    lines.push(`Exported: ${todayDate} ${formatNowTime()}`);
+    lines.push('');
+
+    targets.forEach((flag, idx) => {
+      const occs = flag.occurrences || [];
+      const sevLabel = SEVERITY_META[flag.severity]?.label || flag.severity;
+      const stLabel = STATUS_META[flag.status]?.label || flag.status;
+      lines.push(
+        `## ${idx + 1}. [${sevLabel} · ${stLabel}${occs.length > 1 ? ` · ${occs.length}x` : ''}] ${flag.area}`
+      );
+      lines.push(`- **What feels off:** ${flag.whatFeelsOff}`);
+      if (flag.doingWhat?.trim()) {
+        lines.push(`- **Doing what:** ${flag.doingWhat.trim()}`);
+      }
+      if (flag.feelTags.length > 0) {
+        lines.push(`- **Feels like:** ${flag.feelTags.join(', ')}`);
+      }
+      if (flag.stateTags.length > 0) {
+        lines.push(`- **State / moment:** ${flag.stateTags.join(', ')}`);
+      }
+      if (occs.length > 0) {
+        lines.push(`- **When & Context:**`);
+        occs.forEach(occ => {
+          lines.push(
+            `  - ${occ.date} ${occ.time} — ${occ.area}${
+              occ.contextLine ? ` (${occ.contextLine})` : ''
+            }${occ.doingWhat ? ` — "${occ.doingWhat}"` : ''}`
+          );
+        });
+      }
+      if (flag.resolutionNote?.trim()) {
+        lines.push(`- **Resolution note:** ${flag.resolutionNote.trim()}`);
+      }
+      lines.push('');
+    });
+
+    navigator.clipboard.writeText(lines.join('\n').trim());
+    setCopiedBrief(true);
+    setTimeout(() => setCopiedBrief(false), 2200);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-md p-3 sm:p-6 flex justify-center items-start"
+      onClick={e => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="relative bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl shadow-2xl my-4 sm:my-8 overflow-hidden">
+        {/* Header */}
+        <div className="px-5 py-4 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center space-x-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-400 shrink-0">
+              <Flag className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-100 truncate">
+                System Signals
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                Flag what feels off in LEGIO itself — capturing exact time &amp; context
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-100 border border-slate-800 transition-colors shrink-0"
+            title="Close (Esc)"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Mode Switcher Tabs */}
+        <div className="px-5 pt-3.5 pb-2 bg-slate-950/50 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setTab('capture')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                tab === 'capture'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <Flag className="w-3.5 h-3.5" />
+              <span>Flag What Feels Off</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('ledger')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                tab === 'ledger'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <span>Signals Log</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] ${
+                  openFlags.length > 0
+                    ? 'bg-rose-500/25 text-rose-200'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {openFlags.length} open
+              </span>
+            </button>
+          </div>
+
+          {tab === 'ledger' && systemFlags.length > 0 && (
+            <button
+              type="button"
+              onClick={handleCopyOpenBrief}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-bold transition-colors"
+              title="Copy open system flags with timestamps and contexts as Markdown"
+            >
+              {copiedBrief ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              <span>{copiedBrief ? 'Copied Brief!' : 'Copy Open Brief (MD)'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Save confirmation banner */}
+        {justSavedMsg && (
+          <div className="mx-5 mt-3.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-bold text-emerald-300 flex items-center justify-between gap-2">
+            <span>✓ {justSavedMsg}</span>
+            {tab === 'capture' && (
+              <button
+                type="button"
+                onClick={() => setTab('ledger')}
+                className="underline hover:text-emerald-200 shrink-0"
+              >
+                View Log →
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* TAB 1: QUICK CAPTURE */}
+        {tab === 'capture' && (
+          <form onSubmit={handleSaveFlag} className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+            {/* Auto-Captured When & Context Strip */}
+            <div className="rounded-2xl bg-slate-950/90 border border-slate-800 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Auto-Captured When &amp; Context
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEditingMeta(v => !v)}
+                  className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-400 hover:text-amber-300 transition-colors"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  <span>{editingMeta ? 'Done editing' : 'Edit context'}</span>
+                </button>
+              </div>
+
+              {!editingMeta ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 font-mono text-[11px]">
+                    <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                    <span>
+                      {formatWeekdayShort(customDate)} {customDate} · {customTime}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold text-[11px]">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span>{customArea}</span>
+                  </span>
+                  {customContext && (
+                    <span className="text-[11px] text-slate-400 px-2 py-1 rounded-lg bg-slate-900/70 border border-slate-800/80">
+                      {customContext}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={customArea}
+                    onChange={e => setCustomArea(e.target.value)}
+                    placeholder="Where in the system..."
+                    className="bg-slate-900 border border-slate-800 focus:border-cyan-500/50 rounded-xl px-3 py-1.5 text-xs text-slate-100 focus:outline-none"
+                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="date"
+                      value={customDate}
+                      onChange={e => setCustomDate(e.target.value)}
+                      className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none"
+                    />
+                    <input
+                      type="time"
+                      value={customTime}
+                      onChange={e => setCustomTime(e.target.value)}
+                      className="w-24 bg-slate-900 border border-slate-800 rounded-xl px-2 py-1.5 text-xs text-slate-100 focus:outline-none"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={customContext}
+                    onChange={e => setCustomContext(e.target.value)}
+                    placeholder="Context snapshot..."
+                    className="sm:col-span-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-300 focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Core Prompt: What feels off */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold text-slate-100 block">
+                What feels off right now?
+              </label>
+              <p className="text-[11px] text-slate-500">
+                Don&apos;t worry about diagnosing the exact bug or solution — capture the raw gut signal while you feel it.
+              </p>
+              <textarea
+                ref={textareaRef}
+                rows={4}
+                value={whatFeelsOff}
+                onChange={e => setWhatFeelsOff(e.target.value)}
+                onKeyDown={e => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && whatFeelsOff.trim()) {
+                    e.preventDefault();
+                    handleSaveFlag();
+                  }
+                }}
+                placeholder="e.g. Trying to update my roadmap from paper feels completely cramped — I have parallel tracks and it forces a linear wall..."
+                className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/50 rounded-2xl p-3.5 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
+              />
+            </div>
+
+            {/* Optional: What were you doing in that moment? */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-300 block">
+                What were you doing / trying to do in that moment?{' '}
+                <span className="text-slate-500 font-normal">(optional)</span>
+              </label>
+              <input
+                type="text"
+                value={doingWhat}
+                onChange={e => setDoingWhat(e.target.value)}
+                placeholder="e.g. Translating my paper plan, doing end-of-week review on Monday, recovering from low energy..."
+                className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3.5 py-2 text-xs text-slate-100 placeholder-slate-600 focus:outline-none"
+              />
+            </div>
+
+            {/* Depth / Severity */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-300 block">How deep is it?</label>
+              <div className="grid grid-cols-3 gap-2">
+                {(['feels_off', 'fighting_me', 'deeply_wrong'] as SystemFlagSeverity[]).map(sev => {
+                  const meta = SEVERITY_META[sev];
+                  const active = severity === sev;
+                  return (
+                    <button
+                      key={sev}
+                      type="button"
+                      onClick={() => setSeverity(sev)}
+                      title={meta.hint}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        active
+                          ? meta.activeCls
+                          : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">{meta.label}</div>
+                      <div className="text-[10px] opacity-75 leading-snug mt-0.5 line-clamp-2">
+                        {meta.hint}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Optional Gut-Feel Chips */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-bold text-slate-400 block">
+                How it feels <span className="text-slate-600 font-normal">(optional · tap any)</span>
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {FEEL_CHIPS.map(chip => {
+                  const active = feelTags.includes(chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => toggleChip(feelTags, chip, setFeelTags)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-rose-500/20 text-rose-200 border-rose-500/45'
+                          : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Optional Moment / State Chips */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-bold text-slate-400 block">
+                Moment / state <span className="text-slate-600 font-normal">(optional · tap any)</span>
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {STATE_CHIPS.map(chip => {
+                  const active = stateTags.includes(chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => toggleChip(stateTags, chip, setStateTags)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/45'
+                          : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Submit Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+              <span className="text-[11px] text-slate-500">
+                Shortcut: <kbd className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[10px] text-slate-300">⌘/Ctrl + Enter</kbd> to save
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-800 text-xs font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!whatFeelsOff.trim()}
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-rose-500/20 disabled:opacity-40 transition-colors"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>Flag Signal</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick "+ Felt this again" for already-open flags */}
+            {openFlags.length > 0 && (
+              <div className="pt-2 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => setShowQuickBump(v => !v)}
+                  className="w-full flex items-center justify-between text-[11px] font-bold text-slate-400 hover:text-amber-300 py-1"
+                >
+                  <span>
+                    Feeling an already-flagged issue again? ({openFlags.length} open)
+                  </span>
+                  {showQuickBump ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                {showQuickBump && (
+                  <div className="mt-2 space-y-1.5">
+                    {openFlags.slice(0, 6).map(flag => (
+                      <div
+                        key={flag.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs text-slate-200 truncate">{flag.whatFeelsOff}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {flag.area} · {(flag.occurrences || []).length}× felt
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleBumpFlag(flag, doingWhat)}
+                          className="shrink-0 inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-bold"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Felt again now</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </form>
+        )}
+
+        {/* TAB 2: SIGNALS LEDGER */}
+        {tab === 'ledger' && (
+          <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+            {/* Filters */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: 'open' as const, label: `Open (${openFlags.length})` },
+                    {
+                      id: 'deeply_wrong' as const,
+                      label: `Deeply Wrong (${
+                        openFlags.filter(f => f.severity === 'deeply_wrong').length
+                      })`
+                    },
+                    {
+                      id: 'resolved' as const,
+                      label: `Redesigned (${
+                        systemFlags.filter(f => f.status === 'resolved' || f.status === 'dismissed').length
+                      })`
+                    },
+                    { id: 'all' as const, label: `All (${systemFlags.length})` }
+                  ]
+                ).map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setStatusFilter(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                      statusFilter === opt.id
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {uniqueAreas.length > 1 && (
+                <select
+                  value={areaFilter}
+                  onChange={e => setAreaFilter(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-300 focus:outline-none"
+                >
+                  <option value="all">All Areas</option>
+                  {uniqueAreas.map(area => (
+                    <option key={area} value={area}>
+                      {area}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {filteredFlags.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/60 p-8 text-center space-y-2">
+                <Sparkles className="w-6 h-6 text-slate-600 mx-auto" />
+                <p className="text-xs text-slate-400 font-semibold">
+                  No system signals in this view.
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Whenever something in LEGIO feels rigid, fake, noisy, or deeply misaligned, tap the Flag icon in the top bar to capture it with exact time &amp; context.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredFlags.map(flag => {
+                  const sevMeta = SEVERITY_META[flag.severity] || SEVERITY_META.feels_off;
+                  const stMeta = STATUS_META[flag.status] || STATUS_META.open;
+                  const occs = flag.occurrences || [];
+                  const latestOcc = occs[0];
+                  const isTimelineOpen = Boolean(expandedTimelineIds[flag.id]);
+                  const isBumping = bumpingFlagId === flag.id;
+                  const isEditingRes = editingResId === flag.id;
+
+                  return (
+                    <div
+                      key={flag.id}
+                      className={`rounded-2xl border p-4 space-y-2.5 transition-colors ${
+                        flag.status === 'resolved'
+                          ? 'bg-emerald-500/5 border-emerald-500/25'
+                          : flag.status === 'dismissed'
+                          ? 'bg-slate-950/50 border-slate-800/70 opacity-75'
+                          : flag.severity === 'deeply_wrong'
+                          ? 'bg-slate-950/90 border-rose-500/35'
+                          : 'bg-slate-950/85 border-slate-800'
+                      }`}
+                    >
+                      {/* Top badges + delete */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wider ${sevMeta.badgeCls}`}
+                          >
+                            {flag.severity === 'deeply_wrong' && (
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                            )}
+                            <span>{sevMeta.label}</span>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${stMeta.badgeCls}`}
+                          >
+                            {stMeta.label}
+                          </span>
+                          {occs.length > 1 && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-[10px] font-extrabold">
+                              {occs.length}× felt
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm('Delete this system signal entry?')) {
+                              deleteSystemFlag(flag.id);
+                            }
+                          }}
+                          title="Delete signal"
+                          className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Exact When & Context Row */}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300 font-mono">
+                          <Clock className="w-3 h-3 text-amber-400" />
+                          <span>
+                            {latestOcc
+                              ? `${formatWeekdayShort(latestOcc.date)} ${latestOcc.date} · ${latestOcc.time}`
+                              : flag.createdAt.slice(0, 16).replace('T', ' ')}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 font-bold">
+                          <MapPin className="w-3 h-3" />
+                          <span>{latestOcc?.area || flag.area}</span>
+                        </span>
+                        {(latestOcc?.contextLine || flag.contextLine) && (
+                          <span className="text-slate-500 text-[10px]">
+                            {latestOcc?.contextLine || flag.contextLine}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Raw Felt Signal */}
+                      <p className="text-xs sm:text-sm text-slate-100 leading-relaxed whitespace-pre-wrap">
+                        {flag.whatFeelsOff}
+                      </p>
+
+                      {flag.doingWhat && (
+                        <div className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800/80 rounded-xl px-3 py-1.5">
+                          <span className="text-slate-500 font-bold uppercase text-[10px] tracking-wider mr-1.5">
+                            Doing:
+                          </span>
+                          {flag.doingWhat}
+                        </div>
+                      )}
+
+                      {/* Tags */}
+                      {(flag.feelTags.length > 0 || flag.stateTags.length > 0) && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {flag.feelTags.map(tag => (
+                            <span
+                              key={tag}
+                              className="px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/25 text-rose-300 text-[10px] font-semibold"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                          {flag.stateTags.map(tag => (
+                            <span
+                              key={tag}
+                              className="px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 text-[10px] font-semibold"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Resolution Note (if any or editing) */}
+                      {isEditingRes ? (
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <input
+                            type="text"
+                            value={resDraft}
+                            onChange={e => setResDraft(e.target.value)}
+                            placeholder="What changed in the system to fix this?"
+                            className="flex-1 bg-slate-900 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateSystemFlag(flag.id, {
+                                status: 'resolved',
+                                resolutionNote: resDraft.trim() || undefined
+                              });
+                              setEditingResId(null);
+                              setResDraft('');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px]"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingResId(null);
+                              setResDraft('');
+                            }}
+                            className="px-2 py-1.5 rounded-lg bg-slate-900 text-slate-400 text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : flag.resolutionNote ? (
+                        <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3 py-1.5">
+                          <span className="font-extrabold uppercase text-[10px] tracking-wider mr-1.5">
+                            Redesigned:
+                          </span>
+                          {flag.resolutionNote}
+                        </div>
+                      ) : null}
+
+                      {/* Inline "+ Felt this again" mini-bar */}
+                      {isBumping && (
+                        <div className="p-2.5 rounded-xl bg-slate-900 border border-amber-500/35 space-y-2">
+                          <div className="text-[10px] font-bold text-amber-300">
+                            Will stamp: {todayDate} · {formatNowTime()} · {liveArea}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={bumpNote}
+                              onChange={e => setBumpNote(e.target.value)}
+                              placeholder="Optional: what were you doing just now?"
+                              className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-100 placeholder-slate-600 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleBumpFlag(flag)}
+                              className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[11px]"
+                            >
+                              Stamp Now
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBumpingFlagId(null);
+                                setBumpNote('');
+                              }}
+                              className="px-2 py-1 rounded-lg bg-slate-800 text-slate-400 text-[11px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Occurrence Timeline (when 2+ occurrences) */}
+                      {occs.length > 1 && isTimelineOpen && (
+                        <div className="pl-3 border-l-2 border-amber-500/35 space-y-1.5 pt-1">
+                          {occs.map(occ => (
+                            <div
+                              key={occ.id}
+                              className="text-[11px] text-slate-400 flex flex-wrap items-center gap-1.5"
+                            >
+                              <span className="font-mono text-amber-300/90">
+                                {occ.date} {occ.time}
+                              </span>
+                              <span className="text-cyan-300 font-semibold">{occ.area}</span>
+                              {occ.contextLine && (
+                                <span className="text-slate-500">({occ.contextLine})</span>
+                              )}
+                              {occ.doingWhat && (
+                                <span className="text-slate-300 italic">— &ldquo;{occ.doingWhat}&rdquo;</span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Card Action Row */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBumpingFlagId(isBumping ? null : flag.id);
+                              setBumpNote('');
+                            }}
+                            className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-bold transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Felt this again</span>
+                          </button>
+
+                          {occs.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedTimelineIds(prev => ({
+                                  ...prev,
+                                  [flag.id]: !isTimelineOpen
+                                }))
+                              }
+                              className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-[10px] font-bold"
+                            >
+                              <span>{isTimelineOpen ? 'Hide' : 'Show'} {occs.length} moments</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {flag.status === 'open' && (
+                            <button
+                              type="button"
+                              onClick={() => updateSystemFlag(flag.id, { status: 'investigating' })}
+                              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-cyan-500/15 text-cyan-300 border border-slate-800 hover:border-cyan-500/35 text-[10px] font-bold"
+                            >
+                              Investigating
+                            </button>
+                          )}
+                          {flag.status !== 'resolved' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingResId(flag.id);
+                                setResDraft(flag.resolutionNote || '');
+                              }}
+                              className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[10px] font-bold"
+                            >
+                              Mark Redesigned
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => updateSystemFlag(flag.id, { status: 'open' })}
+                              className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[10px] font-bold"
+                            >
+                              <RotateCcw className="w-2.5 h-2.5" />
+                              <span>Reopen</span>
+                            </button>
+                          )}
+                          {flag.status !== 'dismissed' && flag.status !== 'resolved' && (
+                            <button
+                              type="button"
+                              onClick={() => updateSystemFlag(flag.id, { status: 'dismissed' })}
+                              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-500 hover:text-slate-300 border border-slate-800 text-[10px] font-bold"
+                            >
+                              Dismiss
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

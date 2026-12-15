@@ -599,3 +599,32 @@ export interface PlaybookEntry {
   createdAt: string;
   updatedAt: string;
 }
+
+export type SystemFlagSeverity = 'feels_off' | 'fighting_me' | 'deeply_wrong';
+export type SystemFlagStatus = 'open' | 'investigating' | 'resolved' | 'dismissed';
+
+export interface SystemFlagOccurrence {
+  id: string;
+  date: string;         // YYYY-MM-DD
+  time: string;         // HH:MM local time
+  timestamp: string;    // ISO timestamp
+  area: string;         // Auto-captured app location (e.g. "Planning Hub → Roadmaps")
+  contextLine?: string; // Auto-captured live context (viewing date, week, level, active GWS, etc.)
+  doingWhat?: string;   // What you were doing / trying to do in that moment
+}
+
+export interface SystemFlagEntry {
+  id: string;
+  whatFeelsOff: string;               // Raw felt signal — what feels off/wrong in the system itself
+  doingWhat?: string;                 // Optional 1-liner: what you were doing when it felt off
+  severity: SystemFlagSeverity;
+  status: SystemFlagStatus;
+  area: string;                       // Primary app location where flagged
+  contextLine?: string;               // Context snapshot at initial flag time
+  feelTags: string[];                 // Optional gut-feel descriptors
+  stateTags: string[];                // Optional user state / moment tags
+  occurrences: SystemFlagOccurrence[]; // Full timeline of when & in what context this felt off
+  resolutionNote?: string;            // Optional note once redesigned/resolved
+  createdAt: string;
+  updatedAt: string;
+}

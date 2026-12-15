@@ -12,6 +12,7 @@ import {
   Menu,
   X,
   Bell,
+  Flag,
   User,
   ArrowRight,
   FileJson,
@@ -20,6 +21,7 @@ import {
 import { SupabaseSyncModal } from './SupabaseSyncModal';
 import { AuthModal } from './AuthModal';
 import { AdminModal } from './AdminModal';
+import { SystemFlagModal } from './SystemFlagModal';
 import { LEVEL_META, SYSTEM_LEVELS, getLevelCapabilities } from '../../lib/levelFeatures';
 import { loadGWSStudio, prefetchMainTab } from '../../lib/chunkPrefetch';
 
@@ -38,6 +40,7 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
     systemLevel,
     setSystemLevel,
     missingPlanAlerts,
+    systemFlags,
     browserNotificationsEnabled,
     enableBrowserNotifications,
     authUser,
@@ -55,6 +58,7 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
   const [showSupabaseModal, setShowSupabaseModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showSystemFlagModal, setShowSystemFlagModal] = useState(false);
   const [importJsonText, setImportJsonText] = useState('');
   const [importFileName, setImportFileName] = useState('');
   const [importError, setImportError] = useState('');
@@ -67,6 +71,22 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
       (activeGwsTimer.startedAt ? Math.max(0, Math.floor((timerNowMs - activeGwsTimer.startedAt) / 1000)) : 0)
     : 0;
   const hasActiveGwsTimer = Boolean(activeGwsTimer && (isGwsRunning || activeGwsSeconds > 0));
+
+  const openSystemFlags = systemFlags.filter(
+    f => f.status === 'open' || f.status === 'investigating'
+  );
+  const hasDeeplyWrongFlag = openSystemFlags.some(f => f.severity === 'deeply_wrong');
+
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setShowSystemFlagModal(true);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
 
   useEffect(() => {
     if (!isGwsRunning) return;
@@ -394,6 +414,41 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                 </button>
               ) : null}
 
+              {/* System Signal Flag Button (Capture what feels off in LEGIO itself + exact time & context) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifDropdownOpen(false);
+                  setLevelDropdownOpen(false);
+                  setShowSystemFlagModal(true);
+                }}
+                title={
+                  openSystemFlags.length > 0
+                    ? `${openSystemFlags.length} open system signal(s) — click to flag what feels off or review (Alt+Shift+F)`
+                    : 'Flag something that feels off in the system (Alt+Shift+F)'
+                }
+                className={`relative p-2 rounded-lg border transition-colors ${
+                  hasDeeplyWrongFlag
+                    ? 'bg-rose-500/15 text-rose-400 border-rose-500/40 hover:bg-rose-500/25'
+                    : openSystemFlags.length > 0
+                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
+                    : 'bg-slate-800/60 text-slate-400 border-slate-700/60 hover:text-rose-300 hover:border-rose-500/35'
+                }`}
+              >
+                <Flag className="w-4 h-4" />
+                {openSystemFlags.length > 0 && (
+                  <span
+                    className={`absolute -top-1 -right-1 w-4 h-4 rounded-full text-[10px] font-extrabold flex items-center justify-center shadow ${
+                      hasDeeplyWrongFlag
+                        ? 'bg-rose-500 text-white'
+                        : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    {openSystemFlags.length}
+                  </span>
+                )}
+              </button>
+
               {/* Notification Bell (Missing Day / Week Plan Alerts) */}
               <div className="relative">
                 <button
@@ -506,6 +561,31 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
 
             {/* Compact Tablet / Mobile menu trigger (< 1024px) */}
             <div className="flex lg:hidden items-center space-x-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowSystemFlagModal(true)}
+                className={`relative p-1.5 rounded-lg ${
+                  hasDeeplyWrongFlag
+                    ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                    : openSystemFlags.length > 0
+                    ? 'bg-amber-500/15 text-amber-400 border border-amber-500/35'
+                    : 'bg-slate-800 text-slate-300 hover:text-rose-300'
+                }`}
+                title="Flag what feels off in the system"
+              >
+                <Flag className="w-4 h-4" />
+                {openSystemFlags.length > 0 && (
+                  <span
+                    className={`absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full text-[9px] font-bold flex items-center justify-center ${
+                      hasDeeplyWrongFlag
+                        ? 'bg-rose-500 text-white'
+                        : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    {openSystemFlags.length}
+                  </span>
+                )}
+              </button>
               <button
                 onClick={() => setNotifDropdownOpen(!notifDropdownOpen)}
                 className="relative p-1.5 rounded-lg bg-slate-800 text-amber-400"
@@ -792,6 +872,10 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
           </div>
         </div>
       )}
+      <SystemFlagModal
+        isOpen={showSystemFlagModal}
+        onClose={() => setShowSystemFlagModal(false)}
+      />
     </>
   );
 };

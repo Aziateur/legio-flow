@@ -38,6 +38,9 @@ import {
   ProblemDispatchTarget,
   PlaybookEntry,
   PlaybookKind,
+  SystemFlagEntry,
+  SystemFlagOccurrence,
+  SystemFlagSeverity,
   DailyEnergyCheck
 } from '../types/schema';
 import {
@@ -565,6 +568,7 @@ interface StorageContextType {
   checklistItems: ChecklistItem[];
   allowanceItems: AllowanceItem[];
   playbookItems: PlaybookEntry[];
+  systemFlags: SystemFlagEntry[];
   todayDate: string;
   selectedDate: string;
   selectedWeekId: string;
@@ -750,6 +754,31 @@ interface StorageContextType {
   updatePlaybookItem: (id: string, patch: Partial<PlaybookEntry>) => void;
   deletePlaybookItem: (id: string) => void;
 
+  // System Meta-Flags ("What feels off in the system itself")
+  addSystemFlag: (input: {
+    whatFeelsOff: string;
+    doingWhat?: string;
+    severity: SystemFlagSeverity;
+    area: string;
+    contextLine?: string;
+    feelTags?: string[];
+    stateTags?: string[];
+    date?: string;
+    time?: string;
+  }) => SystemFlagEntry;
+  updateSystemFlag: (id: string, patch: Partial<SystemFlagEntry>) => void;
+  recordSystemFlagRecurrence: (
+    id: string,
+    occurrence: {
+      date: string;
+      time: string;
+      area: string;
+      contextLine?: string;
+      doingWhat?: string;
+    }
+  ) => void;
+  deleteSystemFlag: (id: string) => void;
+
   // Data portability & local recovery safety net
   localSnapshots: LocalRecoverySnapshot[];
   restoreLocalSnapshot: (snapshotId: string) => boolean;
@@ -778,6 +807,7 @@ const STORAGE_KEYS = {
   CHECKLIST_ITEMS: 'legio_checklist_items_v1',
   ALLOWANCES: 'legio_allowances_v1',
   PLAYBOOK: 'legio_playbook_v1',
+  SYSTEM_FLAGS: 'legio_system_flags_v1',
   SELECTED_DATE: 'legio_selected_date_v1',
   SYSTEM_LEVEL: 'legio_system_level_v3',
   ACTIVE_GWS_TIMER: 'legio_active_gws_timer_v1'
@@ -1061,6 +1091,11 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return Array.isArray(raw) ? raw : [];
   });
 
+  const [systemFlags, setSystemFlags] = useState<SystemFlagEntry[]>(() => {
+    const raw = readStorageSafe<SystemFlagEntry[]>(STORAGE_KEYS.SYSTEM_FLAGS, []);
+    return Array.isArray(raw) ? raw : [];
+  });
+
   const [todayDate, setTodayDate] = useState<string>(() => getTodayDateString());
 
   // Preserve selectedDate across same-day reloads; jump to real today when a new day starts
@@ -1139,6 +1174,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const checklistItemsRef = useRef(checklistItems);
   const allowanceItemsRef = useRef(allowanceItems);
   const playbookItemsRef = useRef(playbookItems);
+  const systemFlagsRef = useRef(systemFlags);
   const systemLevelRef = useRef(systemLevel);
   const todayDateRef = useRef(todayDate);
   const selectedDateRef = useRef(selectedDate);
@@ -1366,6 +1402,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setPlaybookItems(next);
   };
 
+  const commitSystemFlags = (next: SystemFlagEntry[]) => {
+    systemFlagsRef.current = next;
+    writeStorageCoalesced(STORAGE_KEYS.SYSTEM_FLAGS, next);
+    setSystemFlags(next);
+  };
+
   const commitSystemLevel = (lvl: SystemLevel) => {
     systemLevelRef.current = lvl;
     try {
@@ -1410,6 +1452,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       checklistItems: checklistItemsRef.current,
       allowanceItems: allowanceItemsRef.current,
       playbookItems: playbookItemsRef.current,
+      systemFlags: systemFlagsRef.current,
       deletedIds: deletedIdsRef.current,
       systemLevel: systemLevelRef.current,
       clientUpdatedAt
@@ -1451,7 +1494,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             r: st.reviews,
             c: st.checklistItems,
             al: st.allowanceItems,
-            pb: st.playbookItems
+            pb: st.playbookItems,
+            sf: st.systemFlags
           });
         if (makeSig(latest.state) === makeSig(payload)) return;
       }
@@ -1860,6 +1904,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (Array.isArray(parsed)) {
             playbookItemsRef.current = parsed;
             setPlaybookItems(parsed);
+          }
+        } else if (e.key === STORAGE_KEYS.SYSTEM_FLAGS) {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) {
+            systemFlagsRef.current = parsed;
+            setSystemFlags(parsed);
           }
         } else if (e.key === STORAGE_KEYS.CHECKLIST_CATEGORIES) {
           const parsed = JSON.parse(e.newValue);
@@ -4625,6 +4675,100 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     markLocalMutation();
   };
 
+  const addSystemFlag = (input: {
+    whatFeelsOff: string;
+    doingWhat?: string;
+    severity: SystemFlagSeverity;
+    area: string;
+    contextLine?: string;
+    feelTags?: string[];
+    stateTags?: string[];
+    date?: string;
+    time?: string;
+  }): SystemFlagEntry => {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const date = input.date || getTodayDateString();
+    const time =
+      input.time ||
+      `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const firstOcc: SystemFlagOccurrence = {
+      id: `sfocc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      date,
+      time,
+      timestamp: nowIso,
+      area: input.area.trim() || 'LEGIO',
+      ...(input.contextLine?.trim() ? { contextLine: input.contextLine.trim() } : {}),
+      ...(input.doingWhat?.trim() ? { doingWhat: input.doingWhat.trim() } : {})
+    };
+    const entry: SystemFlagEntry = {
+      id: `sf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      whatFeelsOff: input.whatFeelsOff.trim(),
+      ...(input.doingWhat?.trim() ? { doingWhat: input.doingWhat.trim() } : {}),
+      severity: input.severity,
+      status: 'open',
+      area: input.area.trim() || 'LEGIO',
+      ...(input.contextLine?.trim() ? { contextLine: input.contextLine.trim() } : {}),
+      feelTags: Array.isArray(input.feelTags) ? input.feelTags : [],
+      stateTags: Array.isArray(input.stateTags) ? input.stateTags : [],
+      occurrences: [firstOcc],
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    commitSystemFlags([entry, ...systemFlagsRef.current]);
+    markLocalMutation();
+    return entry;
+  };
+
+  const updateSystemFlag = (id: string, patch: Partial<SystemFlagEntry>) => {
+    const nowIso = new Date().toISOString();
+    const next = systemFlagsRef.current.map(item =>
+      item.id === id ? { ...item, ...patch, updatedAt: nowIso } : item
+    );
+    commitSystemFlags(next);
+    markLocalMutation();
+  };
+
+  const recordSystemFlagRecurrence = (
+    id: string,
+    occurrence: {
+      date: string;
+      time: string;
+      area: string;
+      contextLine?: string;
+      doingWhat?: string;
+    }
+  ) => {
+    const nowIso = new Date().toISOString();
+    const nextOcc: SystemFlagOccurrence = {
+      id: `sfocc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      date: occurrence.date,
+      time: occurrence.time,
+      timestamp: nowIso,
+      area: occurrence.area.trim() || 'LEGIO',
+      ...(occurrence.contextLine?.trim() ? { contextLine: occurrence.contextLine.trim() } : {}),
+      ...(occurrence.doingWhat?.trim() ? { doingWhat: occurrence.doingWhat.trim() } : {})
+    };
+    const next = systemFlagsRef.current.map(item =>
+      item.id === id
+        ? {
+            ...item,
+            status: item.status === 'resolved' || item.status === 'dismissed' ? 'open' : item.status,
+            occurrences: [nextOcc, ...(item.occurrences || [])],
+            updatedAt: nowIso
+          }
+        : item
+    );
+    commitSystemFlags(next);
+    markLocalMutation();
+  };
+
+  const deleteSystemFlag = (id: string) => {
+    recordDeletedIds([id]);
+    commitSystemFlags(systemFlagsRef.current.filter(item => item.id !== id));
+    markLocalMutation();
+  };
+
   const saveChecklistItems = (items: ChecklistItem[]) => {
     const prevList = checklistItemsRef.current;
     const prevById = new Map(prevList.map(i => [i.id, i]));
@@ -4791,6 +4935,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       checklistItems: checklistItemsRef.current,
       allowanceItems: allowanceItemsRef.current,
       playbookItems: playbookItemsRef.current,
+      systemFlags: systemFlagsRef.current,
       deletedIds: deletedIdsRef.current
     };
     return JSON.stringify(data, null, 2);
@@ -4828,7 +4973,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         Array.isArray(src.reviews) ||
         Array.isArray(src.checklistItems) ||
         Array.isArray(src.allowanceItems) ||
-        Array.isArray(src.playbookItems);
+        Array.isArray(src.playbookItems) ||
+        Array.isArray(src.systemFlags);
 
       if (!hasRecognizedField) return false;
       saveAutoLocalSnapshot('Before JSON import');
@@ -4893,6 +5039,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (Array.isArray(src.checklistItems)) commitChecklistItems(src.checklistItems);
       if (Array.isArray(src.allowanceItems)) commitAllowanceItems(src.allowanceItems);
       if (Array.isArray(src.playbookItems)) commitPlaybookItems(src.playbookItems);
+      if (Array.isArray(src.systemFlags)) commitSystemFlags(src.systemFlags);
       if (src.deletedIds && typeof src.deletedIds === 'object') {
         commitDeletedIds(src.deletedIds);
       }
@@ -4939,6 +5086,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     commitChecklistItems(INITIAL_CHECKLIST_ITEMS);
     commitAllowanceItems(INITIAL_ALLOWANCE_ITEMS);
     commitPlaybookItems([]);
+    commitSystemFlags([]);
     commitDeletedIds({});
     setTodayDate(nowStr);
     setSelectedDate(nowStr);
@@ -4989,6 +5137,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       checklistItems: [] as ChecklistItem[],
       allowanceItems: [] as AllowanceItem[],
       playbookItems: [] as PlaybookEntry[],
+      systemFlags: [] as SystemFlagEntry[],
       systemLevel: 1 as SystemLevel
     };
   };
@@ -5016,6 +5165,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     commitChecklistItems(fresh.checklistItems);
     commitAllowanceItems(fresh.allowanceItems);
     commitPlaybookItems(fresh.playbookItems);
+    commitSystemFlags(fresh.systemFlags);
     commitSystemLevel(fresh.systemLevel);
     setTodayDate(nowStr);
     setSelectedDate(nowStr);
@@ -5218,6 +5368,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       Array.isArray(state.allowanceItems) && sliceDiffers(allowanceItemsRef.current, state.allowanceItems);
     const changedPlaybook =
       Array.isArray(state.playbookItems) && sliceDiffers(playbookItemsRef.current, state.playbookItems);
+    const changedSystemFlags =
+      Array.isArray(state.systemFlags) && sliceDiffers(systemFlagsRef.current, state.systemFlags);
     const changedDeleted =
       state.deletedIds &&
       typeof state.deletedIds === 'object' &&
@@ -5248,6 +5400,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       changedCheckItems ||
       changedAllowances ||
       changedPlaybook ||
+      changedSystemFlags ||
       changedDeleted ||
       changedLevel;
 
@@ -5297,6 +5450,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (changedCheckItems) commitChecklistItems(state.checklistItems);
     if (changedAllowances) commitAllowanceItems(state.allowanceItems);
     if (changedPlaybook) commitPlaybookItems(state.playbookItems);
+    if (changedSystemFlags) commitSystemFlags(state.systemFlags);
     if (changedDeleted) commitDeletedIds(state.deletedIds);
     if (changedLevel) {
       if (state.systemLevel >= 1) rememberNormalLevel(state.systemLevel as SystemLevel);
@@ -6432,6 +6586,29 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       p => Date.parse(p.updatedAt || p.createdAt || '') || 0
     );
 
+    const mergedSystemFlags = mergeCollectionById<SystemFlagEntry>(
+      local.systemFlags,
+      cloudState?.systemFlags,
+      f => Date.parse(f.updatedAt || f.createdAt || '') || 0,
+      (l, c) => {
+        const lT = Date.parse(l.updatedAt || l.createdAt || '') || 0;
+        const cT = Date.parse(c.updatedAt || c.createdAt || '') || 0;
+        const primary = lT >= cT ? l : c;
+        const secondary = lT >= cT ? c : l;
+        const occMap = new Map<string, SystemFlagOccurrence>();
+        [...(primary.occurrences || []), ...(secondary.occurrences || [])].forEach(occ => {
+          if (occ?.id && !occMap.has(occ.id)) occMap.set(occ.id, occ);
+        });
+        const mergedOccs = Array.from(occMap.values()).sort(
+          (a, b) => (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0)
+        );
+        return {
+          ...primary,
+          occurrences: mergedOccs
+        };
+      }
+    );
+
     const mergedLifePillars = mergeCollectionById<LifePillar>(
       local.lifePillars,
       cloudState?.lifePillars,
@@ -6501,6 +6678,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       checklistItems: mergedChecklistItems,
       allowanceItems: mergedAllowanceItems,
       playbookItems: mergedPlaybookItems,
+      systemFlags: mergedSystemFlags,
       deletedIds: mergedDeletedIds,
       systemLevel:
         localIsNewer || typeof cloudState?.systemLevel !== 'number'
@@ -7037,6 +7215,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
             checklistItems: raw.checklistItems,
             allowanceItems: raw.allowanceItems,
             playbookItems: raw.playbookItems,
+            systemFlags: raw.systemFlags,
             deletedIds: raw.deletedIds,
             schemaVersion: raw.schemaVersion || 2,
             systemLevel: raw.systemLevel
@@ -7106,6 +7285,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       checklistItems,
       allowanceItems,
       playbookItems,
+      systemFlags,
       todayDate,
       selectedDate,
       selectedWeekId,
@@ -7185,6 +7365,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addPlaybookItem,
       updatePlaybookItem,
       deletePlaybookItem,
+      addSystemFlag,
+      updateSystemFlag,
+      recordSystemFlagRecurrence,
+      deleteSystemFlag,
       localSnapshots,
       restoreLocalSnapshot,
       exportData,
@@ -7211,6 +7395,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       checklistItems,
       allowanceItems,
       playbookItems,
+      systemFlags,
       todayDate,
       selectedDate,
       selectedWeekId,
