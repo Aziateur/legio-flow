@@ -154,16 +154,41 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
 
   // Filter nav tabs according to selected progressive system level (1 to 5)
   const allNavItems = [
-    { id: 'planning' as const, label: 'Planning Hub', icon: Compass, enabled: caps.dailyPlan },
-    { id: 'checklist' as const, label: 'Checklist', icon: CheckCircle2, enabled: caps.dailyChecklist },
+    {
+      id: 'planning' as const,
+      label: 'Planning Hub',
+      icon: Compass,
+      iconSrc: '/icons/nav-planning.webp',
+      enabled: caps.dailyPlan
+    },
+    {
+      id: 'checklist' as const,
+      label: 'Checklist',
+      icon: CheckCircle2,
+      iconSrc: '/icons/nav-checklist.webp',
+      enabled: caps.dailyChecklist
+    },
     {
       id: 'dashboard' as const,
       label: 'Dashboard',
       icon: LayoutDashboard,
+      iconSrc: undefined as string | undefined,
       enabled: caps.weeksMatrix || caps.problemsInboxLite
     },
-    { id: 'gws' as const, label: 'GWS Studio', icon: Timer, enabled: caps.gwsStudio },
-    { id: 'review' as const, label: 'Review Hub', icon: TrendingUp, enabled: caps.dailyReview }
+    {
+      id: 'gws' as const,
+      label: 'GWS Studio',
+      icon: Timer,
+      iconSrc: undefined as string | undefined,
+      enabled: caps.gwsStudio
+    },
+    {
+      id: 'review' as const,
+      label: 'Review Hub',
+      icon: TrendingUp,
+      iconSrc: '/icons/nav-review.webp',
+      enabled: caps.dailyReview
+    }
   ];
 
   const navItems = allNavItems.filter(item => item.enabled);
@@ -201,13 +226,27 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                     onClick={() => setActiveTab(item.id)}
                     onMouseEnter={() => prefetchMainTab(item.id)}
                     onFocus={() => prefetchMainTab(item.id)}
-                    className={`flex items-center space-x-1.5 px-2.5 xl:px-3 py-2 rounded-lg text-xs xl:text-sm font-semibold transition-all duration-150 whitespace-nowrap shrink-0 ${
+                    className={`group flex items-center space-x-1.5 px-2.5 xl:px-3 py-2 rounded-lg text-xs xl:text-sm font-semibold transition-all duration-150 whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30 shadow-sm shadow-amber-500/10'
                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-amber-400' : 'text-slate-400'}`} />
+                    {item.iconSrc ? (
+                      <img
+                        src={item.iconSrc}
+                        alt=""
+                        width={20}
+                        height={20}
+                        className={`w-5 h-5 object-contain shrink-0 transition-all duration-150 ${
+                          isActive
+                            ? 'opacity-100 drop-shadow-[0_2px_10px_rgba(245,193,95,0.4)]'
+                            : 'opacity-80 group-hover:opacity-100 group-hover:drop-shadow-[0_2px_10px_rgba(245,193,95,0.4)]'
+                        }`}
+                      />
+                    ) : (
+                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-amber-400' : 'text-slate-400'}`} />
+                    )}
                     <span>{item.label}</span>
                   </button>
                 );
@@ -556,11 +595,25 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                     setActiveTab(item.id);
                     setMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                  className={`group w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium ${
                     isActive ? 'bg-amber-500/20 text-amber-400' : 'text-slate-300 hover:bg-slate-800'
                   }`}
                 >
-                  <Icon className="w-5 h-5" />
+                  {item.iconSrc ? (
+                    <img
+                      src={item.iconSrc}
+                      alt=""
+                      width={24}
+                      height={24}
+                      className={`w-6 h-6 object-contain shrink-0 transition-all duration-150 ${
+                        isActive
+                          ? 'opacity-100 drop-shadow-[0_2px_10px_rgba(245,193,95,0.4)]'
+                          : 'opacity-80 group-hover:opacity-100 group-hover:drop-shadow-[0_2px_10px_rgba(245,193,95,0.4)]'
+                      }`}
+                    />
+                  ) : (
+                    <Icon className="w-5 h-5" />
+                  )}
                   <span>{item.label}</span>
                 </button>
               );
