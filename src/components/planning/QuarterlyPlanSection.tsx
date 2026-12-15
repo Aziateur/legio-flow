@@ -18,6 +18,7 @@ import {
 import { getLevelCapabilities } from '../../lib/levelFeatures';
 import { ScoreboardEditor } from '../common/ScoreboardEditor';
 import { TopFocusesEditor } from '../common/TopFocusesEditor';
+import { DictateButton, ReadAloudButton, VoiceLangToggle } from '../common/VoiceControls';
 import {
   HierarchyOutcomeCard,
   ParentLinkOption
@@ -635,9 +636,38 @@ export const QuarterlyPlanSection: React.FC<QuarterlyPlanSectionProps> = ({
             />
           </div>
 
-          <span className="self-start sm:self-center px-3 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-xs font-mono font-bold shrink-0">
-            {doneCount} / {activeOutcomes.length} outcomes
-          </span>
+          <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
+            <DictateButton
+              size="xs"
+              title="Dictate Quarterly Strategic Focus"
+              onTranscript={text =>
+                saveQuarterlyPlan({
+                  ...activeQuarterPlan,
+                  focusTheme: activeQuarterPlan.focusTheme?.trim()
+                    ? `${activeQuarterPlan.focusTheme.trim()} ${text}`
+                    : text
+                })
+              }
+            />
+            <ReadAloudButton
+              size="xs"
+              label="Listen"
+              getText={() => {
+                const parts: string[] = [`Quarterly plan for ${qInfo.quarterKey}.`];
+                if (activeQuarterPlan.focusTheme?.trim()) {
+                  parts.push(`Strategic focus: ${activeQuarterPlan.focusTheme.trim()}.`);
+                }
+                activeQuarterPlan.tasks.forEach((t, i) => {
+                  if (t.text?.trim()) parts.push(`Outcome ${i + 1}: ${t.text.trim()}.`);
+                });
+                return parts.join(' ');
+              }}
+            />
+            <VoiceLangToggle />
+            <span className="px-3 py-1 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-xs font-mono font-bold shrink-0">
+              {doneCount} / {activeOutcomes.length} outcomes
+            </span>
+          </div>
         </div>
 
         {/* Quarterly Top 3 Focuses */}

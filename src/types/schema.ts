@@ -408,6 +408,9 @@ export interface StrategyStepBranch {
   title: string;              // e.g. "Enhancing the onboarding", "Classifying reactions", "Main process"
   mode?: 'actions' | 'steps'; // Default 'steps' (1→2→3) or 'actions' (unordered)
   items: StrategyProximalGoal[];
+  needsPaper?: boolean;       // Flagged as feeling wrong / needing breakdown on paper
+  paperFlagNote?: string;     // Optional 1-line note on what feels off in this branch
+  paperFlaggedAt?: string;    // YYYY-MM-DD when flagged
 }
 
 export interface StrategyProximalGoal {
@@ -417,6 +420,9 @@ export interface StrategyProximalGoal {
   note?: string; // Optional concise note/spec for this action or step
   subSteps?: StrategyProximalGoal[]; // Nested sub-actions / sub-steps as clarity grows
   branches?: StrategyStepBranch[]; // Parallel branches running simultaneously inside this step & converging to the next step
+  needsPaper?: boolean; // Flagged as feeling wrong in the plan — must be broken down on paper
+  paperFlagNote?: string; // Optional 1-line note on what feels off about this step
+  paperFlaggedAt?: string; // YYYY-MM-DD when flagged
 }
 
 export interface StrategyStage {

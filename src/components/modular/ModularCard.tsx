@@ -7,6 +7,7 @@ import {
 } from '../../lib/planHierarchy';
 import { getMissCauseMeta } from '../../lib/energyAnalytics';
 import { ProblemWorkbenchModal } from '../problems/ProblemWorkbenchModal';
+import { DictateButton } from '../common/VoiceControls';
 import { 
   CheckCircle2, 
   Circle,
@@ -753,14 +754,44 @@ export const ModularCard: React.FC<ModularCardProps> = ({ field, value, onChange
                   </button>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={handleAddItem}
-                className="flex items-center space-x-1 text-[11px] font-bold text-amber-400 hover:text-amber-300 transition-colors"
-              >
-                <Plus className="w-3 h-3" />
-                <span>+ Add Priority #{displayRows.length + 1}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <DictateButton
+                  size="xs"
+                  label="Dictate Priority"
+                  title="Speak a new priority to fill the next open slot"
+                  onTranscript={text => {
+                    const clean = text.trim();
+                    if (!clean) return;
+                    const emptyIdx = displayRows.findIndex(r => !r.text.trim());
+                    let next: PriorityRow[];
+                    if (emptyIdx >= 0) {
+                      next = displayRows.map((r, i) =>
+                        i === emptyIdx ? { ...r, text: clean } : r
+                      );
+                    } else {
+                      next = [
+                        ...displayRows,
+                        {
+                          id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                          text: clean,
+                          completed: false
+                        }
+                      ];
+                    }
+                    localPriorityRowsRef.current = next;
+                    setLocalPriorityRows(next);
+                    serializeAndSync(next);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddItem}
+                  className="flex items-center space-x-1 text-[11px] font-bold text-amber-400 hover:text-amber-300 transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>+ Add Priority #{displayRows.length + 1}</span>
+                </button>
+              </div>
             </div>
           </div>
         );

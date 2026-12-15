@@ -31,6 +31,7 @@ import {
 import { PARK_REASON_META } from '../../lib/energyAnalytics';
 import { daysBetweenDates, problemMatchesRoadmap } from '../../lib/problems';
 import { ProblemLoggerPanel } from '../problems/ProblemLoggerPanel';
+import { DictateButton, ReadAloudButton, VoiceLangToggle } from '../common/VoiceControls';
 import {
   BookOpen,
   Plus,
@@ -52,10 +53,12 @@ import {
   Eye,
   Crosshair,
   FileText,
+  Flag,
   GitBranch,
   GitMerge,
   List,
   ListOrdered,
+  PenTool,
   Sparkles,
   ArrowUpRight,
   Zap,
@@ -113,7 +116,7 @@ const createEmptySection = (mode: StrategySectionMode, count: number): StrategyS
       ? count === 0
         ? 'Chronological Steps'
         : `Step Sequence ${count + 1}`
-      : 'Paper Notes & Thinking',
+      : 'Must Brainstorm on Paper',
   mode,
   notesBody: '',
   systemState: '',
@@ -208,6 +211,8 @@ export const StrategyRoadmapsView: React.FC = () => {
   const [subGoalDrafts, setSubGoalDrafts] = useState<Record<string, string>>({});
   const [branchItemDrafts, setBranchItemDrafts] = useState<Record<string, string>>({});
   const [openSubDraftKey, setOpenSubDraftKey] = useState<Record<string, boolean>>({});
+  const [openPaperNoteIds, setOpenPaperNoteIds] = useState<Record<string, boolean>>({});
+  const [copiedPaperList, setCopiedPaperList] = useState(false);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [pullTargetWeekId, setPullTargetWeekId] = useState<string>('');
   const [pullTargetGoalByWeekPlan, setPullTargetGoalByWeekPlan] = useState<Record<string, string>>({});
@@ -950,6 +955,249 @@ export const StrategyRoadmapsView: React.FC = () => {
     setTimeout(() => setPullNotice(null), 2800);
   };
 
+  const toggleGoalPaperFlag = (stageId: string, goalId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g => {
+        if (g.id !== goalId) return g;
+        const nextFlag = !g.needsPaper;
+        return {
+          ...g,
+          needsPaper: nextFlag || undefined,
+          paperFlaggedAt: nextFlag ? todayDate : undefined,
+          ...(nextFlag ? {} : { paperFlagNote: undefined })
+        };
+      })
+    });
+  };
+
+  const updateGoalPaperNote = (stageId: string, goalId: string, note: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g =>
+        g.id === goalId ? { ...g, paperFlagNote: note } : g
+      )
+    });
+  };
+
+  const toggleSubPaperFlag = (stageId: string, goalId: string, subId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g =>
+        g.id === goalId
+          ? {
+              ...g,
+              subSteps: (g.subSteps || []).map(sub => {
+                if (sub.id !== subId) return sub;
+                const nextFlag = !sub.needsPaper;
+                return {
+                  ...sub,
+                  needsPaper: nextFlag || undefined,
+                  paperFlaggedAt: nextFlag ? todayDate : undefined,
+                  ...(nextFlag ? {} : { paperFlagNote: undefined })
+                };
+              })
+            }
+          : g
+      )
+    });
+  };
+
+  const toggleBranchPaperFlag = (stageId: string, goalId: string, branchId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    const goal = stage?.proximalGoals.find(g => g.id === goalId);
+    const branch = goal?.branches?.find(b => b.id === branchId);
+    if (!branch) return;
+    const nextFlag = !branch.needsPaper;
+    handleUpdateBranch(stageId, goalId, branchId, {
+      needsPaper: nextFlag || undefined,
+      paperFlaggedAt: nextFlag ? todayDate : undefined,
+      ...(nextFlag ? {} : { paperFlagNote: undefined })
+    });
+  };
+
+  const toggleBranchItemPaperFlag = (
+    stageId: string,
+    goalId: string,
+    branchId: string,
+    itemId: string
+  ) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    const goal = stage?.proximalGoals.find(g => g.id === goalId);
+    const branch = goal?.branches?.find(b => b.id === branchId);
+    if (!branch) return;
+    handleUpdateBranch(stageId, goalId, branchId, {
+      items: (branch.items || []).map(it => {
+        if (it.id !== itemId) return it;
+        const nextFlag = !it.needsPaper;
+        return {
+          ...it,
+          needsPaper: nextFlag || undefined,
+          paperFlaggedAt: nextFlag ? todayDate : undefined,
+          ...(nextFlag ? {} : { paperFlagNote: undefined })
+        };
+      })
+    });
+  };
+
+  type PaperQueueItem = {
+    key: string;
+    kind: 'section' | 'step' | 'sub' | 'branch' | 'branch_item';
+    stageId: string;
+    goalId?: string;
+    branchId?: string;
+    itemId?: string;
+    label: string;
+    context: string;
+    note?: string;
+  };
+
+  const paperQueueItems: PaperQueueItem[] = (() => {
+    if (!activePlan) return [];
+    const list: PaperQueueItem[] = [];
+    activePlan.stages.forEach(st => {
+      const stMode = resolveSectionMode(st);
+      if (stMode === 'notes') {
+        list.push({
+          key: `sec:${st.id}`,
+          kind: 'section',
+          stageId: st.id,
+          label: st.title || 'Untitled Paper Stage',
+          context: 'Paper Stage (must brainstorm on paper)',
+          note: st.notesBody?.trim() ? st.notesBody.trim().split('\n')[0] : undefined
+        });
+      }
+      st.proximalGoals.forEach((g, gi) => {
+        if (g.needsPaper) {
+          list.push({
+            key: `goal:${g.id}`,
+            kind: 'step',
+            stageId: st.id,
+            goalId: g.id,
+            label: g.text || `Step #${gi + 1}`,
+            context: `${st.title}${stMode === 'steps' ? ` · Step ${gi + 1}` : ''}`,
+            note: g.paperFlagNote
+          });
+        }
+        (g.subSteps || []).forEach(sub => {
+          if (sub.needsPaper) {
+            list.push({
+              key: `sub:${sub.id}`,
+              kind: 'sub',
+              stageId: st.id,
+              goalId: g.id,
+              itemId: sub.id,
+              label: sub.text || 'Untitled sub-step',
+              context: `${st.title} → ${g.text || `Step ${gi + 1}`}`,
+              note: sub.paperFlagNote
+            });
+          }
+        });
+        (g.branches || []).forEach((br, bi) => {
+          if (br.needsPaper) {
+            list.push({
+              key: `br:${br.id}`,
+              kind: 'branch',
+              stageId: st.id,
+              goalId: g.id,
+              branchId: br.id,
+              label: br.title || `Branch ${String.fromCharCode(65 + (bi % 26))}`,
+              context: `${st.title} → ${g.text || `Step ${gi + 1}`} (Parallel Branch)`,
+              note: br.paperFlagNote
+            });
+          }
+          (br.items || []).forEach(it => {
+            if (it.needsPaper) {
+              list.push({
+                key: `brit:${it.id}`,
+                kind: 'branch_item',
+                stageId: st.id,
+                goalId: g.id,
+                branchId: br.id,
+                itemId: it.id,
+                label: it.text || 'Untitled branch step',
+                context: `${st.title} → ${br.title || `Branch ${String.fromCharCode(65 + (bi % 26))}`}`,
+                note: it.paperFlagNote
+              });
+            }
+          });
+        });
+      });
+    });
+    return list;
+  })();
+
+  const handleCopyPaperQueue = () => {
+    if (!activePlan || paperQueueItems.length === 0) return;
+    const lines: string[] = [
+      `# Paper Brainstorm & Breakdown List — ${activePlan.title}`,
+      ''
+    ];
+    paperQueueItems.forEach((item, i) => {
+      lines.push(
+        `${i + 1}. [ ] **${item.label}** _(${item.context})_${
+          item.note?.trim() ? ` — ${item.note.trim()}` : ''
+        }`
+      );
+    });
+    navigator.clipboard.writeText(lines.join('\n'));
+    setCopiedPaperList(true);
+    setTimeout(() => setCopiedPaperList(false), 2200);
+  };
+
+  const buildActivePlanSpeechText = (): string => {
+    if (!activePlan) return '';
+    const parts: string[] = [];
+    parts.push(`Plan: ${activePlan.title || 'Untitled plan'}.`);
+    if (activePlan.targetOutcome?.trim()) {
+      parts.push(`Target outcome: ${activePlan.targetOutcome.trim()}.`);
+    }
+    if (paperQueueItems.length > 0) {
+      parts.push(
+        `${paperQueueItems.length} item${paperQueueItems.length === 1 ? '' : 's'} flagged to break down on paper: ${paperQueueItems
+          .map(p => p.label)
+          .join(', ')}.`
+      );
+    }
+    activePlan.stages.forEach(stage => {
+      const m = resolveSectionMode(stage);
+      if (m === 'notes') {
+        parts.push(`Paper brainstorm stage: ${stage.title}.`);
+        if (stage.notesBody?.trim()) parts.push(stage.notesBody.trim());
+        return;
+      }
+      parts.push(
+        `${m === 'steps' ? 'Chronological steps' : 'Action cluster'}: ${stage.title}.`
+      );
+      stage.proximalGoals.forEach((g, gi) => {
+        if (!g.text.trim()) return;
+        const prefix = m === 'steps' ? `Step ${gi + 1}: ` : '';
+        parts.push(
+          `${prefix}${g.text}${g.completed ? ' (done)' : ''}${
+            g.needsPaper ? ' (flagged for paper)' : ''
+          }.`
+        );
+        (g.branches || []).forEach(br => {
+          parts.push(`Parallel branch ${br.title || ''}:`);
+          (br.items || []).forEach((it, ii) => {
+            if (it.text.trim()) {
+              parts.push(`${(br.mode || 'steps') === 'steps' ? `${ii + 1}. ` : ''}${it.text}.`);
+            }
+          });
+        });
+      });
+    });
+    return parts.join(' ');
+  };
+
   const handleCopyMarkdown = () => {
     if (!activePlan) return;
     const lines: string[] = [];
@@ -971,7 +1219,11 @@ export const StrategyRoadmapsView: React.FC = () => {
     activePlan.stages.forEach((stage) => {
       const mode = resolveSectionMode(stage);
       const modeTag =
-        mode === 'steps' ? 'Chronological Steps' : mode === 'notes' ? 'Paper Notes' : 'Actions';
+        mode === 'steps'
+          ? 'Chronological Steps'
+          : mode === 'notes'
+          ? 'Must Brainstorm on Paper'
+          : 'Actions';
       lines.push(`## ${stage.title} (${modeTag})`);
       lines.push('');
       if (mode === 'notes' && stage.notesBody?.trim()) {
@@ -982,26 +1234,38 @@ export const StrategyRoadmapsView: React.FC = () => {
         stage.proximalGoals.forEach((g, gi) => {
           const prefix = mode === 'steps' ? `${gi + 1}.` : '-';
           const branches = g.branches || [];
+          const paperTag = g.needsPaper
+            ? ` [NEEDS PAPER${g.paperFlagNote?.trim() ? `: ${g.paperFlagNote.trim()}` : ''}]`
+            : '';
           lines.push(
-            `${prefix} [${g.completed ? 'x' : ' '}] ${g.text}${
+            `${prefix} [${g.completed ? 'x' : ' '}] ${g.text}${paperTag}${
               branches.length > 0 ? ` (${branches.length} parallel branches)` : ''
             }`
           );
           (g.subSteps || []).forEach(sub => {
-            lines.push(`  - [${sub.completed ? 'x' : ' '}] ${sub.text}`);
+            const subPaper = sub.needsPaper
+              ? ` [NEEDS PAPER${sub.paperFlagNote?.trim() ? `: ${sub.paperFlagNote.trim()}` : ''}]`
+              : '';
+            lines.push(`  - [${sub.completed ? 'x' : ' '}] ${sub.text}${subPaper}`);
           });
           if (branches.length > 0) {
             branches.forEach((br, bi) => {
               const letter = String.fromCharCode(65 + (bi % 26));
               const brMode = br.mode || 'steps';
+              const brPaper = br.needsPaper
+                ? ` [NEEDS PAPER${br.paperFlagNote?.trim() ? `: ${br.paperFlagNote.trim()}` : ''}]`
+                : '';
               lines.push(
                 `  - Branch ${letter}: ${br.title || 'Untitled Branch'} (${
                   brMode === 'steps' ? 'Steps' : 'Actions'
-                })`
+                })${brPaper}`
               );
               (br.items || []).forEach((item, ii) => {
                 const itemPrefix = brMode === 'steps' ? `${ii + 1}.` : '-';
-                lines.push(`    ${itemPrefix} [${item.completed ? 'x' : ' '}] ${item.text}`);
+                const itemPaper = item.needsPaper
+                  ? ` [NEEDS PAPER${item.paperFlagNote?.trim() ? `: ${item.paperFlagNote.trim()}` : ''}]`
+                  : '';
+                lines.push(`    ${itemPrefix} [${item.completed ? 'x' : ' '}] ${item.text}${itemPaper}`);
               });
             });
             const nextStep = stage.proximalGoals[gi + 1];
@@ -1779,7 +2043,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                   <div className="flex-1 min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[10px] font-extrabold uppercase tracking-widest text-amber-400">
-                        Active Stage-Gate Roadmap
+                        Active Living Roadmap
                       </span>
                       <div
                         className="inline-flex items-center p-0.5 rounded-xl bg-slate-950 border border-slate-800"
@@ -1831,6 +2095,15 @@ export const StrategyRoadmapsView: React.FC = () => {
                         }
                         placeholder="What concrete outcome do all these actions & steps lead to?"
                         className="flex-1 min-w-0 bg-slate-950/70 border border-slate-800/80 focus:border-emerald-500/45 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-slate-200 placeholder-slate-500 focus:outline-none transition-colors"
+                      />
+                      <DictateButton
+                        size="xs"
+                        title="Dictate Target Outcome with voice"
+                        onTranscript={text => {
+                          const prev = (activePlan.targetOutcome ?? activePlan.description ?? '').trim();
+                          const combined = prev ? `${prev} ${text}` : text;
+                          updateActivePlan({ targetOutcome: combined, description: combined });
+                        }}
                       />
                     </div>
                     {(editingActiveParam || (activePlan.activationCondition && activePlan.activationCondition.trim() !== '')) && (
@@ -1931,6 +2204,14 @@ export const StrategyRoadmapsView: React.FC = () => {
                     >
                       {activePlan.status === 'paused' ? 'Paused · Revisions' : 'Log Revision / Pivot'}
                     </button>
+                    <div className="inline-flex items-center space-x-1">
+                      <ReadAloudButton
+                        getText={buildActivePlanSpeechText}
+                        label="Listen"
+                        title="Read this roadmap aloud (Text-to-Speech)"
+                      />
+                      <VoiceLangToggle />
+                    </div>
                     <button
                       type="button"
                       onClick={toggleCollapseAll}
@@ -1955,6 +2236,15 @@ export const StrategyRoadmapsView: React.FC = () => {
                     >
                       <ListOrdered className="w-3.5 h-3.5" />
                       <span>Steps</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddSection('notes')}
+                      className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/35 text-xs font-extrabold transition-colors"
+                      title="Add a Paper Stage — something that must be brainstormed on paper first"
+                    >
+                      <PenTool className="w-3.5 h-3.5" />
+                      <span>Needs Paper</span>
                     </button>
                   </div>
                 </div>
@@ -2095,28 +2385,155 @@ export const StrategyRoadmapsView: React.FC = () => {
                             : mode === 'steps'
                             ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
                             : mode === 'notes'
-                            ? 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                            ? 'bg-violet-500/15 text-violet-300 border-violet-500/40 hover:bg-violet-500/25'
                             : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
                         }`}
                       >
                         {mode === 'steps' ? (
                           <ListOrdered className="w-3.5 h-3.5 shrink-0" />
                         ) : mode === 'notes' ? (
-                          <FileText className="w-3.5 h-3.5 shrink-0" />
+                          <PenTool className="w-3.5 h-3.5 shrink-0" />
                         ) : (
                           <List className="w-3.5 h-3.5 shrink-0" />
                         )}
                         <span className="max-w-[180px] truncate">{stage.title}</span>
-                        {mode !== 'notes' && total > 0 && (
+                        {mode === 'notes' ? (
+                          <span className="text-[10px] uppercase tracking-wider opacity-85">
+                            Paper
+                          </span>
+                        ) : total > 0 ? (
                           <span className="font-mono text-[10px] opacity-75">
                             {done}/{total}
                           </span>
-                        )}
+                        ) : null}
                       </button>
                     );
                   })}
                 </div>
               </div>
+
+              {/* Must Brainstorm / Break Down on Paper Queue (auto-shown when any step/branch/section is flagged for paper) */}
+              {paperQueueItems.length > 0 && (
+                <div className="rounded-3xl bg-violet-500/8 border border-violet-500/35 p-4 sm:p-5 space-y-3 shadow-lg">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center space-x-2">
+                      <div className="w-7 h-7 rounded-xl bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-300 shrink-0">
+                        <PenTool className="w-3.5 h-3.5" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-violet-200">
+                          Must Brainstorm / Break Down on Paper ({paperQueueItems.length})
+                        </div>
+                        <p className="text-[11px] text-violet-300/75">
+                          Steps &amp; stages flagged as feeling off or needing pen-and-paper clarity
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <ReadAloudButton
+                        size="xs"
+                        label="Listen List"
+                        getText={() =>
+                          `Items to break down on paper for ${activePlan.title}: ${paperQueueItems
+                            .map(
+                              (it, i) =>
+                                `${i + 1}. ${it.label}${it.note ? `. Note: ${it.note}` : ''}`
+                            )
+                            .join('. ')}`
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCopyPaperQueue}
+                        className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-xl bg-slate-950 hover:bg-slate-900 text-violet-200 border border-violet-500/35 text-[11px] font-bold transition-colors"
+                      >
+                        {copiedPaperList ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{copiedPaperList ? 'Copied!' : 'Copy Paper List'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {paperQueueItems.map(item => (
+                      <div
+                        key={item.key}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-violet-500/25 hover:border-violet-400/45 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCollapsedStageIds(prev => ({ ...prev, [item.stageId]: false }));
+                            if (item.goalId) {
+                              setCollapsedGoalIds(prev => ({ ...prev, [item.goalId!]: false }));
+                            }
+                            if (item.branchId) {
+                              setCollapsedBranchIds(prev => ({ ...prev, [item.branchId!]: false }));
+                            }
+                            document
+                              .getElementById(
+                                item.goalId
+                                  ? `roadmap_goal_${item.goalId}`
+                                  : `strategy_stage_${item.stageId}`
+                              )
+                              ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          }}
+                          className="flex-1 min-w-[180px] text-left space-y-0.5"
+                        >
+                          <div className="flex items-center gap-2 text-xs font-bold text-slate-100">
+                            <span className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[9px] font-extrabold uppercase">
+                              {item.kind === 'section' ? 'Paper Stage' : 'Break Down'}
+                            </span>
+                            <span className="truncate">{item.label}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {item.context}
+                            {item.note?.trim() ? (
+                              <span className="text-amber-300/90 ml-1.5">· &ldquo;{item.note.trim()}&rdquo;</span>
+                            ) : null}
+                          </div>
+                        </button>
+
+                        {item.kind !== 'section' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.kind === 'step' && item.goalId) {
+                                toggleGoalPaperFlag(item.stageId, item.goalId);
+                              } else if (item.kind === 'sub' && item.goalId && item.itemId) {
+                                toggleSubPaperFlag(item.stageId, item.goalId, item.itemId);
+                              } else if (item.kind === 'branch' && item.goalId && item.branchId) {
+                                toggleBranchPaperFlag(item.stageId, item.goalId, item.branchId);
+                              } else if (
+                                item.kind === 'branch_item' &&
+                                item.goalId &&
+                                item.branchId &&
+                                item.itemId
+                              ) {
+                                toggleBranchItemPaperFlag(
+                                  item.stageId,
+                                  item.goalId,
+                                  item.branchId,
+                                  item.itemId
+                                );
+                              }
+                            }}
+                            title="Clear paper flag once broken down"
+                            className="shrink-0 inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[10px] font-bold"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Cleared</span>
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Linked Plan Blockers (Problems bound by stable Roadmap ID + legacy tag fallback) */}
               <ProblemLoggerPanel
@@ -2157,6 +2574,8 @@ export const StrategyRoadmapsView: React.FC = () => {
                       className={`rounded-3xl border shadow-xl overflow-hidden transition-all ${
                         allDone || stage.gatePassed
                           ? 'bg-slate-900/85 border-emerald-500/30'
+                          : mode === 'notes'
+                          ? 'bg-slate-900/95 border-violet-500/40'
                           : mode === 'steps'
                           ? 'bg-slate-900/95 border-cyan-500/30'
                           : 'bg-slate-900/95 border-slate-800'
@@ -2187,9 +2606,9 @@ export const StrategyRoadmapsView: React.FC = () => {
                                   },
                                   {
                                     id: 'notes' as const,
-                                    label: 'Paper Notes',
-                                    icon: FileText,
-                                    activeCls: 'bg-slate-700 text-slate-100 border-slate-600'
+                                    label: 'Needs Paper',
+                                    icon: PenTool,
+                                    activeCls: 'bg-violet-500/20 text-violet-200 border-violet-500/45'
                                   }
                                 ]
                               ).map(opt => {
@@ -2293,12 +2712,35 @@ export const StrategyRoadmapsView: React.FC = () => {
                         <div className="p-4 sm:p-5 space-y-4">
                           {mode === 'notes' ? (
                             <div className="space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-violet-500/10 border border-violet-500/35">
+                                <div className="flex items-center space-x-2 text-xs text-violet-200">
+                                  <PenTool className="w-4 h-4 text-violet-300 shrink-0" />
+                                  <span>
+                                    <strong className="font-extrabold uppercase tracking-wider text-[11px] mr-1.5">
+                                      Paper Stage:
+                                    </strong>
+                                    Must be brainstormed on paper first. Capture what&apos;s fuzzy, then transcribe or dictate your paper plan below.
+                                  </span>
+                                </div>
+                                <DictateButton
+                                  continuous
+                                  size="xs"
+                                  label="Dictate"
+                                  title="Speak freely to dictate thoughts or transcribe paper notes"
+                                  onTranscript={text => {
+                                    const prev = stage.notesBody || '';
+                                    updateStage(stage.id, {
+                                      notesBody: prev.trim() ? `${prev.trim()}\n${text}` : text
+                                    });
+                                  }}
+                                />
+                              </div>
                               <textarea
                                 rows={6}
                                 value={stage.notesBody || ''}
                                 onChange={e => updateStage(stage.id, { notesBody: e.target.value })}
-                                placeholder="Transcribe your paper plan freely here — rough bullets, ideas, constraints, order. When it gets clear, turn lines directly into Actions or Steps below."
-                                className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/45 rounded-2xl p-4 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
+                                placeholder="What needs to be brainstormed on paper here? Once you work it out on paper, transcribe or dictate the bullets here and convert them into Actions or Steps below..."
+                                className="w-full bg-slate-950/90 border border-violet-500/30 focus:border-violet-400/60 rounded-2xl p-4 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
                               />
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
@@ -2370,8 +2812,11 @@ export const StrategyRoadmapsView: React.FC = () => {
                                     return (
                                       <React.Fragment key={goal.id}>
                                         <div
+                                          id={`roadmap_goal_${goal.id}`}
                                           className={`rounded-2xl border transition-colors ${
-                                            goal.completed || allBranchesDone
+                                            goal.needsPaper
+                                              ? 'bg-violet-500/8 border-violet-400/50 shadow-sm shadow-violet-500/10'
+                                              : goal.completed || allBranchesDone
                                               ? 'bg-emerald-500/5 border-emerald-500/25'
                                               : hasBranches
                                               ? 'bg-slate-950/90 border-cyan-500/35 hover:border-cyan-500/50'
@@ -2471,6 +2916,24 @@ export const StrategyRoadmapsView: React.FC = () => {
                                               }`}
                                             />
 
+                                            {/* Inline Flagged-for-Paper badge when flagged */}
+                                            {goal.needsPaper && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setOpenPaperNoteIds(prev => ({
+                                                    ...prev,
+                                                    [goal.id]: !prev[goal.id]
+                                                  }))
+                                                }
+                                                title="Flagged to break down on paper — click to add/edit what feels wrong"
+                                                className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/45 text-[10px] font-extrabold shrink-0 hover:bg-violet-500/30 transition-colors"
+                                              >
+                                                <PenTool className="w-2.5 h-2.5" />
+                                                <span>Break down on paper</span>
+                                              </button>
+                                            )}
+
                                             {/* Inline Dropdown Summary Pill */}
                                             {hasBranches ? (
                                               <button
@@ -2519,6 +2982,24 @@ export const StrategyRoadmapsView: React.FC = () => {
                                             ) : null}
 
                                             <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                              {/* 1-Click Flag this step to break down on paper */}
+                                              <button
+                                                type="button"
+                                                onClick={() => toggleGoalPaperFlag(stage.id, goal.id)}
+                                                title={
+                                                  goal.needsPaper
+                                                    ? 'Clear paper breakdown flag'
+                                                    : 'Flag this step — feels wrong, must break down on paper'
+                                                }
+                                                className={`p-1 rounded-md border transition-colors ${
+                                                  goal.needsPaper
+                                                    ? 'bg-violet-500/20 text-violet-200 border-violet-400/50'
+                                                    : 'bg-slate-900 text-slate-500 border-slate-800 hover:text-violet-300 hover:border-violet-500/40'
+                                                }`}
+                                              >
+                                                <Flag className="w-3 h-3" />
+                                              </button>
+
                                               {/* Reorder arrows */}
                                               <button
                                                 type="button"
@@ -2668,6 +3149,36 @@ export const StrategyRoadmapsView: React.FC = () => {
                                             </div>
                                           </div>
 
+                                          {/* Optional 1-line Paper Flag Note (shown when flagged & note exists or toggled open) */}
+                                          {goal.needsPaper &&
+                                            (Boolean(openPaperNoteIds[goal.id]) ||
+                                              Boolean(goal.paperFlagNote?.trim())) && (
+                                              <div className="px-3 pb-2.5 flex items-center gap-2">
+                                                <PenTool className="w-3 h-3 text-violet-300 shrink-0" />
+                                                <input
+                                                  type="text"
+                                                  value={goal.paperFlagNote || ''}
+                                                  onChange={e =>
+                                                    updateGoalPaperNote(stage.id, goal.id, e.target.value)
+                                                  }
+                                                  placeholder="Optional: what feels wrong about this step? (to break down on paper)..."
+                                                  className="flex-1 bg-slate-900/90 border border-violet-500/35 focus:border-violet-400/60 rounded-lg px-2.5 py-1 text-[11px] text-violet-100 placeholder-slate-500 focus:outline-none"
+                                                />
+                                                <DictateButton
+                                                  size="xs"
+                                                  title="Dictate what feels wrong about this step"
+                                                  onTranscript={text => {
+                                                    const prev = (goal.paperFlagNote || '').trim();
+                                                    updateGoalPaperNote(
+                                                      stage.id,
+                                                      goal.id,
+                                                      prev ? `${prev} ${text}` : text
+                                                    );
+                                                  }}
+                                                />
+                                              </div>
+                                            )}
+
                                           {/* Parallel Branches Dropdown Container */}
                                           {hasBranches && !isGoalCollapsed && (
                                             <div className="px-3 sm:px-4 pb-3.5 pt-2.5 border-t border-slate-800/70 bg-slate-950/60 space-y-2.5">
@@ -2811,6 +3322,28 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                           <button
                                                             type="button"
                                                             onClick={() =>
+                                                              toggleBranchPaperFlag(
+                                                                stage.id,
+                                                                goal.id,
+                                                                branch.id
+                                                              )
+                                                            }
+                                                            title={
+                                                              branch.needsPaper
+                                                                ? 'Clear paper breakdown flag on this branch'
+                                                                : 'Flag this branch — feels wrong, break down on paper'
+                                                            }
+                                                            className={`p-1 rounded transition-colors ${
+                                                              branch.needsPaper
+                                                                ? 'bg-violet-500/20 text-violet-200'
+                                                                : 'text-slate-500 hover:text-violet-300'
+                                                            }`}
+                                                          >
+                                                            <Flag className="w-3 h-3" />
+                                                          </button>
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
                                                               handleMoveBranch(stage.id, goal.id, bIdx, -1)
                                                             }
                                                             disabled={bIdx === 0}
@@ -2877,7 +3410,11 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                               return (
                                                                 <div
                                                                   key={bItem.id}
-                                                                  className="flex flex-wrap items-center gap-1.5 py-1 px-2 rounded-lg bg-slate-950/75 border border-slate-800/70 hover:border-slate-700/80 text-xs"
+                                                                  className={`flex flex-wrap items-center gap-1.5 py-1 px-2 rounded-lg border text-xs ${
+                                                                    bItem.needsPaper
+                                                                      ? 'bg-violet-500/10 border-violet-400/45'
+                                                                      : 'bg-slate-950/75 border-slate-800/70 hover:border-slate-700/80'
+                                                                  }`}
                                                                 >
                                                                   {brMode === 'steps' ? (
                                                                     <button
@@ -2966,6 +3503,29 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                                   />
 
                                                                   <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                                                    <button
+                                                                      type="button"
+                                                                      onClick={() =>
+                                                                        toggleBranchItemPaperFlag(
+                                                                          stage.id,
+                                                                          goal.id,
+                                                                          branch.id,
+                                                                          bItem.id
+                                                                        )
+                                                                      }
+                                                                      title={
+                                                                        bItem.needsPaper
+                                                                          ? 'Clear paper breakdown flag'
+                                                                          : 'Flag this sub-step — feels wrong, break down on paper'
+                                                                      }
+                                                                      className={`p-0.5 rounded transition-colors ${
+                                                                        bItem.needsPaper
+                                                                          ? 'bg-violet-500/25 text-violet-200'
+                                                                          : 'text-slate-500 hover:text-violet-300'
+                                                                      }`}
+                                                                    >
+                                                                      <Flag className="w-3 h-3" />
+                                                                    </button>
                                                                     <button
                                                                       type="button"
                                                                       onClick={() =>
@@ -3162,6 +3722,18 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                               }
                                                               className="flex-1 bg-slate-900 border border-slate-800 focus:border-cyan-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
                                                             />
+                                                            <DictateButton
+                                                              size="xs"
+                                                              title="Dictate sub-step into this branch"
+                                                              onTranscript={text =>
+                                                                setBranchItemDrafts(prev => ({
+                                                                  ...prev,
+                                                                  [draftKey]: prev[draftKey]?.trim()
+                                                                    ? `${prev[draftKey].trim()} ${text}`
+                                                                    : text
+                                                                }))
+                                                              }
+                                                            />
                                                             <button
                                                               type="submit"
                                                               className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold shrink-0"
@@ -3205,7 +3777,11 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                 return (
                                                   <div
                                                     key={sub.id}
-                                                    className="flex items-center gap-2 py-0.5 text-xs"
+                                                    className={`flex items-center gap-2 py-0.5 px-1.5 rounded-lg text-xs ${
+                                                      sub.needsPaper
+                                                        ? 'bg-violet-500/10 border border-violet-400/40'
+                                                        : ''
+                                                    }`}
                                                   >
                                                     <CornerDownRight className="w-3 h-3 text-slate-600 shrink-0" />
                                                     <button
@@ -3259,6 +3835,24 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                           : 'text-slate-300'
                                                       }`}
                                                     />
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        toggleSubPaperFlag(stage.id, goal.id, sub.id)
+                                                      }
+                                                      title={
+                                                        sub.needsPaper
+                                                          ? 'Clear paper breakdown flag'
+                                                          : 'Flag this sub-step — feels wrong, break down on paper'
+                                                      }
+                                                      className={`p-0.5 rounded shrink-0 transition-colors ${
+                                                        sub.needsPaper
+                                                          ? 'bg-violet-500/25 text-violet-200'
+                                                          : 'text-slate-600 hover:text-violet-300'
+                                                      }`}
+                                                    >
+                                                      <Flag className="w-3 h-3" />
+                                                    </button>
                                                     {activeWeeklyPlan && (
                                                       <button
                                                         type="button"
@@ -3346,6 +3940,18 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                     placeholder="Add sub-action / sub-step (Enter or paste multiple lines)..."
                                                     className="flex-1 bg-slate-900 border border-slate-800 focus:border-amber-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
                                                   />
+                                                  <DictateButton
+                                                    size="xs"
+                                                    title="Dictate sub-step with voice"
+                                                    onTranscript={text =>
+                                                      setSubGoalDrafts(prev => ({
+                                                        ...prev,
+                                                        [subKey]: prev[subKey]?.trim()
+                                                          ? `${prev[subKey].trim()} ${text}`
+                                                          : text
+                                                      }))
+                                                    }
+                                                  />
                                                   <button
                                                     type="submit"
                                                     className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold"
@@ -3397,6 +4003,17 @@ export const StrategyRoadmapsView: React.FC = () => {
                                       : 'Add an action leading to the outcome (or paste a multi-line list)...'
                                   }
                                   className="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none"
+                                />
+                                <DictateButton
+                                  title="Dictate step or action with voice"
+                                  onTranscript={text =>
+                                    setGoalDrafts(prev => ({
+                                      ...prev,
+                                      [stage.id]: prev[stage.id]?.trim()
+                                        ? `${prev[stage.id].trim()} ${text}`
+                                        : text
+                                    }))
+                                  }
                                 />
                                 <button
                                   type="submit"

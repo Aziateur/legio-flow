@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useStorage } from '../../context/StorageContext';
+import { DictateButton, ReadAloudButton, VoiceLangToggle } from '../common/VoiceControls';
 
 interface DailySpiritCardProps {
   selectedDate: string;
@@ -18,10 +19,49 @@ export const DailySpiritCard: React.FC<DailySpiritCardProps> = ({ selectedDate }
     el.style.height = `${el.scrollHeight}px`;
   }, [value, selectedDate]);
 
+  const buildDailySpeechText = () => {
+    const parts: string[] = [];
+    parts.push(`Daily plan for ${selectedDate}.`);
+    if (value.trim()) {
+      parts.push(`Goal and spirit of the day: ${value.trim()}.`);
+    }
+    const priorities = (entry.priorityItems || []).filter(p => p.text?.trim());
+    if (priorities.length > 0) {
+      parts.push('Day mission priorities:');
+      priorities.forEach((p, idx) => {
+        parts.push(`Priority ${idx + 1}: ${p.text.trim()}${p.completed ? ' (done)' : ''}.`);
+      });
+    } else if (entry.planNotes?.trim()) {
+      parts.push(`Day mission: ${entry.planNotes.trim()}.`);
+    }
+    return parts.join(' ');
+  };
+
   return (
     <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-2.5">
-      <div className="text-xs font-extrabold uppercase tracking-wider text-amber-400">
-        GOAL / SPIRIT OF THE DAY
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-extrabold uppercase tracking-wider text-amber-400">
+          GOAL / SPIRIT OF THE DAY
+        </div>
+        <div className="flex items-center space-x-1.5">
+          <DictateButton
+            size="xs"
+            label="Dictate"
+            title="Speak your Goal / Spirit of the Day"
+            onTranscript={text =>
+              saveDailyEntry(selectedDate, {
+                daySpirit: value.trim() ? `${value.trim()} ${text}` : text
+              })
+            }
+          />
+          <ReadAloudButton
+            size="xs"
+            label="Listen Day"
+            getText={buildDailySpeechText}
+            title="Read today's Goal / Spirit and Mission Priorities aloud"
+          />
+          <VoiceLangToggle />
+        </div>
       </div>
       <textarea
         ref={textareaRef}

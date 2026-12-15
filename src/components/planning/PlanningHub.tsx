@@ -8,6 +8,7 @@ import {
 import { DailyTrackerView } from '../daily/DailyTrackerView';
 import { ScoreboardEditor } from '../common/ScoreboardEditor';
 import { TopFocusesEditor } from '../common/TopFocusesEditor';
+import { DictateButton, ReadAloudButton, VoiceLangToggle } from '../common/VoiceControls';
 import {
   loadQuarterlyPlanSection,
   loadSpreadsheetMatrixView,
@@ -1106,9 +1107,38 @@ export const PlanningHub: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate:
                 />
               </div>
 
-              <span className="self-start sm:self-center px-3 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 text-xs font-mono font-bold shrink-0">
-                {monthlyDoneCount} / {activeMonthPlan.tasks.filter(t => t.status !== 'parked').length} goals
-              </span>
+              <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
+                <DictateButton
+                  size="xs"
+                  title="Dictate Monthly Singular Outcome"
+                  onTranscript={text =>
+                    saveMonthlyPlan({
+                      ...activeMonthPlan,
+                      focusTheme: activeMonthPlan.focusTheme?.trim()
+                        ? `${activeMonthPlan.focusTheme.trim()} ${text}`
+                        : text
+                    })
+                  }
+                />
+                <ReadAloudButton
+                  size="xs"
+                  label="Listen"
+                  getText={() => {
+                    const parts: string[] = [`Monthly plan for ${formatMonthLabel(selectedMonthKey)}.`];
+                    if (activeMonthPlan.focusTheme?.trim()) {
+                      parts.push(`Outcome: ${activeMonthPlan.focusTheme.trim()}.`);
+                    }
+                    activeMonthPlan.tasks.forEach((t, i) => {
+                      if (t.text?.trim()) parts.push(`Goal ${i + 1}: ${t.text.trim()}.`);
+                    });
+                    return parts.join(' ');
+                  }}
+                />
+                <VoiceLangToggle />
+                <span className="px-3 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 text-xs font-mono font-bold shrink-0">
+                  {monthlyDoneCount} / {activeMonthPlan.tasks.filter(t => t.status !== 'parked').length} goals
+                </span>
+              </div>
             </div>
 
             {/* Monthly Top 3 Focuses */}
@@ -1475,9 +1505,38 @@ export const PlanningHub: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate:
                 />
               </div>
 
-              <span className="self-start sm:self-center px-3 py-1 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-mono font-bold shrink-0">
-                {yearlyDoneCount} / {activeYearPlan.tasks.filter(t => t.status !== 'parked').length} goals
-              </span>
+              <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
+                <DictateButton
+                  size="xs"
+                  title="Dictate Yearly Core Focus"
+                  onTranscript={text =>
+                    saveYearlyPlan({
+                      ...activeYearPlan,
+                      focusTheme: activeYearPlan.focusTheme?.trim()
+                        ? `${activeYearPlan.focusTheme.trim()} ${text}`
+                        : text
+                    })
+                  }
+                />
+                <ReadAloudButton
+                  size="xs"
+                  label="Listen"
+                  getText={() => {
+                    const parts: string[] = [`Yearly plan for ${selectedYearKey}.`];
+                    if (activeYearPlan.focusTheme?.trim()) {
+                      parts.push(`Core focus: ${activeYearPlan.focusTheme.trim()}.`);
+                    }
+                    activeYearPlan.tasks.forEach((t, i) => {
+                      if (t.text?.trim()) parts.push(`Objective ${i + 1}: ${t.text.trim()}.`);
+                    });
+                    return parts.join(' ');
+                  }}
+                />
+                <VoiceLangToggle />
+                <span className="px-3 py-1 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-mono font-bold shrink-0">
+                  {yearlyDoneCount} / {activeYearPlan.tasks.filter(t => t.status !== 'parked').length} goals
+                </span>
+              </div>
             </div>
 
             {/* Yearly Top 3 Focuses */}

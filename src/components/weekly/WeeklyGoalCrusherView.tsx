@@ -27,6 +27,7 @@ import { getLevelCapabilities } from '../../lib/levelFeatures';
 import { ProblemLoggerPanel } from '../problems/ProblemLoggerPanel';
 import { PreFlightGuardrailsStrip } from '../problems/PreFlightGuardrailsStrip';
 import { ProblemWorkbenchModal } from '../problems/ProblemWorkbenchModal';
+import { DictateButton, ReadAloudButton, VoiceLangToggle } from '../common/VoiceControls';
 import { 
   Target, 
   Gift, 
@@ -1219,6 +1220,38 @@ export const WeeklyGoalCrusherView: React.FC = () => {
               className="w-full bg-transparent text-xl sm:text-2xl font-extrabold text-amber-400 placeholder-slate-700 focus:outline-none"
             />
           </div>
+          <div className="flex items-center space-x-1.5 shrink-0">
+            <DictateButton
+              size="xs"
+              title="Dictate Weekly Focus Theme"
+              onTranscript={text =>
+                saveWeeklyPlan({
+                  ...plan,
+                  focusTheme: plan.focusTheme?.trim()
+                    ? `${plan.focusTheme.trim()} ${text}`
+                    : text
+                })
+              }
+            />
+            <ReadAloudButton
+              size="xs"
+              label="Listen Week"
+              title="Read this week's mission and goals aloud"
+              getText={() => {
+                const parts: string[] = [`Week ${plan.weekNumber} plan.`];
+                if (plan.focusTheme?.trim()) parts.push(`Weekly mission: ${plan.focusTheme.trim()}.`);
+                plan.tasks.forEach((t, i) => {
+                  if (!t.text?.trim()) return;
+                  parts.push(`Goal ${i + 1}: ${t.text.trim()}${t.completed ? ' (done)' : ''}.`);
+                  (t.subTasks || []).forEach(sub => {
+                    if (sub.text?.trim()) parts.push(`Sub-goal: ${sub.text.trim()}.`);
+                  });
+                });
+                return parts.join(' ');
+              }}
+            />
+            <VoiceLangToggle />
+          </div>
         </div>
 
         {/* Synchronized 7-Day Week Strip (Mon–Sun) */}
@@ -2292,6 +2325,13 @@ export const WeeklyGoalCrusherView: React.FC = () => {
               onKeyDown={handleKeyDownNew}
               placeholder="Type a weekly deliverable and press Enter to add..."
               className="flex-1 min-w-[200px] bg-transparent text-xs sm:text-sm text-slate-200 placeholder-slate-600 focus:outline-none"
+            />
+            <DictateButton
+              size="xs"
+              title="Dictate a weekly deliverable"
+              onTranscript={text =>
+                setNewGoalInput(prev => (prev.trim() ? `${prev.trim()} ${text}` : text))
+              }
             />
             {hasParentOptions && (
               <select
