@@ -25,6 +25,7 @@ import { SupabaseSyncModal } from './SupabaseSyncModal';
 import { AuthModal } from './AuthModal';
 import { AdminModal } from './AdminModal';
 import { SystemFlagModal } from './SystemFlagModal';
+import { ErrorBoundary } from './ErrorBoundary';
 import {
   ShortcutManagerModal,
   formatHotkeyLabel,
@@ -1060,45 +1061,71 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
       )}
 
       {/* Admin Console Modal */}
-      {isAdmin && (
-        <AdminModal
-          isOpen={showAdminModal}
-          onClose={() => setShowAdminModal(false)}
-          onOpenSupabaseSettings={() => setShowSupabaseModal(true)}
-        />
+      {isAdmin && showAdminModal && (
+        <ErrorBoundary
+          key="admin-modal"
+          variant="modal"
+          label="Admin Console"
+          resetLabel="Close"
+          onReset={() => setShowAdminModal(false)}
+        >
+          <AdminModal
+            isOpen={showAdminModal}
+            onClose={() => setShowAdminModal(false)}
+            onOpenSupabaseSettings={() => setShowSupabaseModal(true)}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Supabase Sync Modal (Admin Only) */}
-      {isAdmin && (
-        <SupabaseSyncModal
-          isOpen={showSupabaseModal}
-          onClose={() => setShowSupabaseModal(false)}
-          onSyncNow={syncNow}
-        />
+      {isAdmin && showSupabaseModal && (
+        <ErrorBoundary
+          key="supabase-modal"
+          variant="modal"
+          label="Cloud Sync Settings"
+          resetLabel="Close"
+          onReset={() => setShowSupabaseModal(false)}
+        >
+          <SupabaseSyncModal
+            isOpen={showSupabaseModal}
+            onClose={() => setShowSupabaseModal(false)}
+            onSyncNow={syncNow}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Account & Parameters Modal */}
-      <AuthModal
-        isOpen={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
-        onOpenAdminConsole={() => {
-          setShowAuthModal(false);
-          setShowAdminModal(true);
-        }}
-        onOpenTemplates={() => {
-          setShowAuthModal(false);
-          setActiveTab('templates');
-        }}
-        onExportBackup={handleExport}
-        onOpenImportBackup={() => {
-          setShowAuthModal(false);
-          setShowImportModal(true);
-        }}
-        onOpenSupabaseSettings={() => {
-          setShowAuthModal(false);
-          setShowSupabaseModal(true);
-        }}
-      />
+      {showAuthModal && (
+        <ErrorBoundary
+          key="auth-modal"
+          variant="modal"
+          label="Profile & Parameters"
+          resetLabel="Close"
+          onReset={() => setShowAuthModal(false)}
+        >
+          <AuthModal
+            isOpen={showAuthModal}
+            onClose={() => setShowAuthModal(false)}
+            onOpenAdminConsole={() => {
+              setShowAuthModal(false);
+              setShowAdminModal(true);
+            }}
+            onOpenTemplates={() => {
+              setShowAuthModal(false);
+              setActiveTab('templates');
+            }}
+            onExportBackup={handleExport}
+            onOpenImportBackup={() => {
+              setShowAuthModal(false);
+              setShowImportModal(true);
+            }}
+            onOpenSupabaseSettings={() => {
+              setShowAuthModal(false);
+              setShowSupabaseModal(true);
+            }}
+          />
+        </ErrorBoundary>
+      )}
 
       {/* Import Modal (Admin Only — supports single .json file upload or JSON paste) */}
       {isAdmin && showImportModal && (
@@ -1189,16 +1216,36 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
           </div>
         </div>
       )}
-      <SystemFlagModal
-        isOpen={showSystemFlagModal}
-        onClose={() => setShowSystemFlagModal(false)}
-      />
-      <ShortcutManagerModal
-        isOpen={shortcutModalTab !== null}
-        initialTab={shortcutModalTab || 'palette'}
-        onClose={() => setShortcutModalTab(null)}
-        onExecute={executeShortcut}
-      />
+      {showSystemFlagModal && (
+        <ErrorBoundary
+          key="system-flag-modal"
+          variant="modal"
+          label="App Feels Off Modal"
+          resetLabel="Close"
+          onReset={() => setShowSystemFlagModal(false)}
+        >
+          <SystemFlagModal
+            isOpen={showSystemFlagModal}
+            onClose={() => setShowSystemFlagModal(false)}
+          />
+        </ErrorBoundary>
+      )}
+      {shortcutModalTab !== null && (
+        <ErrorBoundary
+          key="shortcut-manager-modal"
+          variant="modal"
+          label="Quick Jump & Shortcuts"
+          resetLabel="Close"
+          onReset={() => setShortcutModalTab(null)}
+        >
+          <ShortcutManagerModal
+            isOpen={shortcutModalTab !== null}
+            initialTab={shortcutModalTab || 'palette'}
+            onClose={() => setShortcutModalTab(null)}
+            onExecute={executeShortcut}
+          />
+        </ErrorBoundary>
+      )}
     </>
   );
 };

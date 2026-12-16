@@ -432,6 +432,24 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     });
   }, [systemFlags, statusFilter, featureFilter]);
 
+  const openScreenshotsList = useMemo(() => {
+    const items: Array<{ label: string; dataUrl: string }> = [];
+    updatesByFeature.forEach(([featureName, flags]) => {
+      flags.forEach((flag, idx) => {
+        const shots = Array.isArray(flag.screenshots) ? flag.screenshots : [];
+        shots.forEach((shot, sIdx) => {
+          items.push({
+            label: `[${featureName}] #${idx + 1}${shots.length > 1 ? ` (${sIdx + 1}/${shots.length})` : ''}: ${(
+              flag.proposedUpdate?.trim() || flag.whatFeelsOff
+            ).slice(0, 75)}`,
+            dataUrl: shot.dataUrl
+          });
+        });
+      });
+    });
+    return items;
+  }, [updatesByFeature]);
+
   if (!isOpen) return null;
 
   const toggleChip = (list: string[], val: string, setter: (next: string[]) => void) => {
@@ -478,24 +496,6 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     setJustSavedMsg(`Logged recurrence on "${flag.whatFeelsOff.slice(0, 42)}..."`);
     setTimeout(() => setJustSavedMsg(null), 2600);
   };
-
-  const openScreenshotsList = useMemo(() => {
-    const items: Array<{ label: string; dataUrl: string }> = [];
-    updatesByFeature.forEach(([featureName, flags]) => {
-      flags.forEach((flag, idx) => {
-        const shots = Array.isArray(flag.screenshots) ? flag.screenshots : [];
-        shots.forEach((shot, sIdx) => {
-          items.push({
-            label: `[${featureName}] #${idx + 1}${shots.length > 1 ? ` (${sIdx + 1}/${shots.length})` : ''}: ${(
-              flag.proposedUpdate?.trim() || flag.whatFeelsOff
-            ).slice(0, 75)}`,
-            dataUrl: shot.dataUrl
-          });
-        });
-      });
-    });
-    return items;
-  }, [updatesByFeature]);
 
   const handleCopySingleShot = async (shot: SystemFlagScreenshot) => {
     try {

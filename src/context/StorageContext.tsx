@@ -5464,13 +5464,21 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     if (Notification.permission === 'granted') {
       setBrowserNotificationsEnabled(true);
-      localStorage.setItem('legio_browser_notifs', 'true');
+      try {
+        localStorage.setItem('legio_browser_notifs', 'true');
+      } catch {
+        // ignore storage quota / privacy mode restrictions
+      }
       return true;
     }
     const perm = await Notification.requestPermission();
     const granted = perm === 'granted';
     setBrowserNotificationsEnabled(granted);
-    localStorage.setItem('legio_browser_notifs', granted ? 'true' : 'false');
+    try {
+      localStorage.setItem('legio_browser_notifs', granted ? 'true' : 'false');
+    } catch {
+      // ignore storage quota / privacy mode restrictions
+    }
     if (granted && missingPlanAlerts.length > 0) {
       new Notification('Legio Flow Reminder', {
         body: missingPlanAlerts.map(a => a.title).join(' • ')

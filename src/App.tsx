@@ -43,8 +43,10 @@ const MainContent: React.FC = () => {
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-slate-950 text-slate-100 flex flex-col font-['Plus_Jakarta_Sans',sans-serif]">
 
-      {/* Top Navbar */}
-      <Navbar onOpenQuickGWS={() => setIsQuickGWSOpen(true)} />
+      {/* Top Navbar (isolated so a navbar error never white-screens the workspace) */}
+      <ErrorBoundary label="Navigation Bar" onReset={recoverToDaily}>
+        <Navbar onOpenQuickGWS={() => setIsQuickGWSOpen(true)} />
+      </ErrorBoundary>
 
       {/* Main View Area (isolated by ErrorBoundary per tab + lazy loaded so initial boot stays fast) */}
       <main className="flex-1 pb-16">
@@ -148,9 +150,11 @@ const MainContent: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <StorageProvider>
-      <MainContent />
-    </StorageProvider>
+    <ErrorBoundary variant="root" label="LEGIO">
+      <StorageProvider>
+        <MainContent />
+      </StorageProvider>
+    </ErrorBoundary>
   );
 };
 
