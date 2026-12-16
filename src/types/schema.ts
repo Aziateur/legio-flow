@@ -619,6 +619,13 @@ export interface SystemFlagOccurrence {
   doingWhat?: string;   // What you were doing / trying to do in that moment
 }
 
+export interface SystemFlagScreenshot {
+  id: string;
+  dataUrl: string;    // Compressed WebP/JPEG data URL
+  caption?: string;
+  addedAt: string;    // ISO timestamp
+}
+
 export interface SystemFlagEntry {
   id: string;
   feature?: string;                   // Explicit app feature that feels off (e.g. "Roadmaps", "Daily Review", "Checklist")
@@ -632,6 +639,7 @@ export interface SystemFlagEntry {
   feelTags: string[];                 // Optional gut-feel descriptors
   stateTags: string[];                // Optional user state / moment tags
   occurrences: SystemFlagOccurrence[]; // Full timeline of when & in what context this felt off
+  screenshots?: SystemFlagScreenshot[]; // Optional compressed screenshots showing the issue
   resolutionNote?: string;            // Optional note once redesigned/resolved
   createdAt: string;
   updatedAt: string;

@@ -206,6 +206,18 @@ export const DashboardView: React.FC = () => {
                     <div className="text-xs text-slate-200 line-clamp-2">
                       {flag.whatFeelsOff}
                     </div>
+                    {(flag.screenshots || []).length > 0 && (
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        {(flag.screenshots || []).slice(0, 3).map(shot => (
+                          <img
+                            key={shot.id}
+                            src={shot.dataUrl}
+                            alt="Issue screenshot thumbnail"
+                            className="w-16 h-10 rounded-lg object-cover border border-slate-700"
+                          />
+                        ))}
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-cyan-300/90">
                       <MapPin className="w-3 h-3 shrink-0" />
                       <span className="font-bold">{latest?.area || flag.area}</span>

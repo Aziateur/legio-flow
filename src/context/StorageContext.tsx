@@ -40,6 +40,7 @@ import {
   PlaybookKind,
   SystemFlagEntry,
   SystemFlagOccurrence,
+  SystemFlagScreenshot,
   SystemFlagSeverity,
   DailyEnergyCheck
 } from '../types/schema';
@@ -769,6 +770,7 @@ interface StorageContextType {
     contextLine?: string;
     feelTags?: string[];
     stateTags?: string[];
+    screenshots?: SystemFlagScreenshot[];
     date?: string;
     time?: string;
   }) => SystemFlagEntry;
@@ -4691,6 +4693,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     contextLine?: string;
     feelTags?: string[];
     stateTags?: string[];
+    screenshots?: SystemFlagScreenshot[];
     date?: string;
     time?: string;
   }): SystemFlagEntry => {
@@ -4722,6 +4725,9 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       feelTags: Array.isArray(input.feelTags) ? input.feelTags : [],
       stateTags: Array.isArray(input.stateTags) ? input.stateTags : [],
       occurrences: [firstOcc],
+      ...(input.screenshots && input.screenshots.length > 0
+        ? { screenshots: input.screenshots }
+        : {}),
       createdAt: nowIso,
       updatedAt: nowIso
     };
@@ -6759,9 +6765,15 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const mergedOccs = Array.from(occMap.values()).sort(
           (a, b) => (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0)
         );
+        const shotMap = new Map<string, SystemFlagScreenshot>();
+        [...(primary.screenshots || []), ...(secondary.screenshots || [])].forEach(sh => {
+          if (sh?.id && !shotMap.has(sh.id)) shotMap.set(sh.id, sh);
+        });
+        const mergedShots = Array.from(shotMap.values());
         return {
           ...primary,
-          occurrences: mergedOccs
+          occurrences: mergedOccs,
+          ...(mergedShots.length > 0 ? { screenshots: mergedShots } : {})
         };
       }
     );

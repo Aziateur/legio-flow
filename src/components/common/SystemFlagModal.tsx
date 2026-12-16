@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStorage } from '../../context/StorageContext';
 import {
   SystemFlagEntry,
+  SystemFlagScreenshot,
   SystemFlagSeverity,
   SystemFlagStatus
 } from '../../types/schema';
+import { compressScreenshotToDataUrl } from '../../lib/imageCompress';
 import { DictateButton, VoiceLangToggle } from './VoiceControls';
 import {
   Flag,
@@ -22,7 +24,10 @@ import {
   AlertTriangle,
   Edit3,
   Wrench,
-  ListChecks
+  ListChecks,
+  Image as ImageIcon,
+  Download,
+  ZoomIn
 } from 'lucide-react';
 
 export type SystemFlagModalTab = 'capture' | 'updates' | 'ledger';
@@ -248,6 +253,10 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
   const [customContext, setCustomContext] = useState(liveContextLine);
   const [justSavedMsg, setJustSavedMsg] = useState<string | null>(null);
   const [showQuickBump, setShowQuickBump] = useState(false);
+  const [draftScreenshots, setDraftScreenshots] = useState<SystemFlagScreenshot[]>([]);
+  const [compressingShot, setCompressingShot] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [lightboxShot, setLightboxShot] = useState<SystemFlagScreenshot | null>(null);
 
   // Ledger / Update log state
   const [statusFilter, setStatusFilter] = useState<'open' | 'deeply_wrong' | 'resolved' | 'all'>('open');
@@ -260,6 +269,61 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
   const [copiedBrief, setCopiedBrief] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const draftFileInputRef = useRef<HTMLInputElement | null>(null);
+  const existingFileInputRef = useRef<HTMLInputElement | null>(null);
+  const attachTargetFlagIdRef = useRef<string | null>(null);
+
+  const MAX_SCREENSHOTS_PER_FLAG = 3;
+
+  const processFilesToScreenshots = async (
+    files: Blob[],
+    existingCount: number
+  ): Promise<SystemFlagScreenshot[]> => {
+    const remaining = Math.max(0, MAX_SCREENSHOTS_PER_FLAG - existingCount);
+    if (remaining === 0) return [];
+    const imageBlobs = files
+      .filter(f => !f.type || f.type.startsWith('image/'))
+      .slice(0, remaining);
+    if (imageBlobs.length === 0) return [];
+    setCompressingShot(true);
+    try {
+      const results: SystemFlagScreenshot[] = [];
+      for (const blob of imageBlobs) {
+        const dataUrl = await compressScreenshotToDataUrl(blob, {
+          maxWidth: 1280,
+          maxHeight: 1280,
+          quality: 0.78
+        });
+        results.push({
+          id: `sfshot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          dataUrl,
+          addedAt: new Date().toISOString()
+        });
+      }
+      return results;
+    } finally {
+      setCompressingShot(false);
+    }
+  };
+
+  const handleAddDraftScreenshots = async (files: Blob[]) => {
+    const added = await processFilesToScreenshots(files, draftScreenshots.length);
+    if (added.length > 0) {
+      setDraftScreenshots(prev => [...prev, ...added].slice(0, MAX_SCREENSHOTS_PER_FLAG));
+    }
+  };
+
+  const handleAttachToExistingFlag = async (flagId: string, files: Blob[]) => {
+    const target = systemFlags.find(f => f.id === flagId);
+    if (!target) return;
+    const current = target.screenshots || [];
+    const added = await processFilesToScreenshots(files, current.length);
+    if (added.length > 0) {
+      updateSystemFlag(flagId, {
+        screenshots: [...current, ...added].slice(0, MAX_SCREENSHOTS_PER_FLAG)
+      });
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -279,11 +343,40 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (lightboxShot) {
+          setLightboxShot(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, lightboxShot]);
+
+  // Global clipboard paste (Cmd+V / Ctrl+V) for screenshots when capturing
+  useEffect(() => {
+    if (!isOpen || tab !== 'capture') return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const imageFiles: Blob[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) imageFiles.push(blob);
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        void handleAddDraftScreenshots(imageFiles);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [isOpen, tab, draftScreenshots.length]);
 
   const openFlags = useMemo(
     () => systemFlags.filter(f => f.status === 'open' || f.status === 'investigating'),
@@ -351,6 +444,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
       contextLine: customContext.trim() || liveContextLine,
       feelTags,
       stateTags,
+      screenshots: draftScreenshots.length > 0 ? draftScreenshots : undefined,
       date: customDate || todayDate,
       time: customTime || formatNowTime()
     });
@@ -359,6 +453,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     setDoingWhat('');
     setFeelTags([]);
     setStateTags([]);
+    setDraftScreenshots([]);
     setJustSavedMsg(`Logged under ${selectedFeature || liveFeature} · ${customTime || formatNowTime()}`);
     setTimeout(() => setJustSavedMsg(null), 3200);
   };
@@ -679,6 +774,100 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
               />
             </div>
 
+            {/* Optional: Screenshots showing the issue (Paste Cmd+V, Drop, or Upload) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-slate-300 block">
+                  Screenshots showing the issue{' '}
+                  <span className="text-slate-500 font-normal">
+                    (optional · up to {MAX_SCREENSHOTS_PER_FLAG} · auto-compressed)
+                  </span>
+                </label>
+                {draftScreenshots.length < MAX_SCREENSHOTS_PER_FLAG && (
+                  <button
+                    type="button"
+                    onClick={() => draftFileInputRef.current?.click()}
+                    className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-slate-800 hover:border-cyan-500/40 text-[10px] font-bold transition-colors"
+                  >
+                    <ImageIcon className="w-3 h-3" />
+                    <span>Upload Image</span>
+                  </button>
+                )}
+              </div>
+
+              <input
+                ref={draftFileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={e => {
+                  const files = e.target.files ? Array.from(e.target.files) : [];
+                  if (files.length > 0) void handleAddDraftScreenshots(files);
+                  e.target.value = '';
+                }}
+              />
+
+              {draftScreenshots.length < MAX_SCREENSHOTS_PER_FLAG && (
+                <div
+                  onDragOver={e => {
+                    e.preventDefault();
+                    setIsDragOver(true);
+                  }}
+                  onDragLeave={() => setIsDragOver(false)}
+                  onDrop={e => {
+                    e.preventDefault();
+                    setIsDragOver(false);
+                    const files = Array.from(e.dataTransfer.files || []);
+                    if (files.length > 0) void handleAddDraftScreenshots(files);
+                  }}
+                  onClick={() => draftFileInputRef.current?.click()}
+                  className={`cursor-pointer rounded-2xl border border-dashed px-4 py-3 text-center transition-colors ${
+                    isDragOver
+                      ? 'border-cyan-400 bg-cyan-500/10 text-cyan-200'
+                      : 'border-slate-800 hover:border-cyan-500/45 bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-center space-x-2 text-xs font-semibold">
+                    <ImageIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+                    <span>
+                      {compressingShot
+                        ? 'Compressing screenshot...'
+                        : 'Paste screenshot (⌘V / Ctrl+V), drag & drop, or click to upload'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {draftScreenshots.length > 0 && (
+                <div className="grid grid-cols-3 gap-2">
+                  {draftScreenshots.map(shot => (
+                    <div
+                      key={shot.id}
+                      className="group relative rounded-xl overflow-hidden border border-slate-700 bg-slate-950 aspect-video"
+                    >
+                      <img
+                        src={shot.dataUrl}
+                        alt="Attached issue screenshot"
+                        onClick={() => setLightboxShot(shot)}
+                        className="w-full h-full object-cover cursor-zoom-in group-hover:opacity-90 transition-opacity"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftScreenshots(prev => prev.filter(s => s.id !== shot.id))
+                        }
+                        title="Remove screenshot"
+                        className="absolute top-1 right-1 p-1 rounded-lg bg-slate-950/85 hover:bg-rose-500 text-slate-200 hover:text-white transition-colors"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Optional: What were you doing in that moment? */}
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold text-slate-300 block">
@@ -979,6 +1168,50 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                               <span className="text-slate-500 font-bold mr-1">Felt off:</span>
                               {flag.whatFeelsOff}
                             </p>
+
+                            {/* Screenshots strip + add button in Updates To Do */}
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {(flag.screenshots || []).map(shot => (
+                                <div
+                                  key={shot.id}
+                                  className="group relative w-24 h-14 rounded-lg overflow-hidden border border-slate-700 bg-slate-900 shrink-0"
+                                >
+                                  <img
+                                    src={shot.dataUrl}
+                                    alt="Issue screenshot"
+                                    onClick={() => setLightboxShot(shot)}
+                                    className="w-full h-full object-cover cursor-zoom-in"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateSystemFlag(flag.id, {
+                                        screenshots: (flag.screenshots || []).filter(
+                                          s => s.id !== shot.id
+                                        )
+                                      })
+                                    }
+                                    title="Remove screenshot"
+                                    className="absolute top-0.5 right-0.5 p-0.5 rounded bg-slate-950/85 hover:bg-rose-500 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              ))}
+                              {(flag.screenshots || []).length < MAX_SCREENSHOTS_PER_FLAG && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    attachTargetFlagIdRef.current = flag.id;
+                                    existingFileInputRef.current?.click();
+                                  }}
+                                  className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-300/90 border border-slate-800 hover:border-cyan-500/35 text-[10px] font-bold"
+                                >
+                                  <ImageIcon className="w-3 h-3" />
+                                  <span>+ Screenshot</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
@@ -1149,6 +1382,47 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         </div>
                       )}
 
+                      {/* Attached Screenshots in Full Log */}
+                      {(flag.screenshots || []).length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {(flag.screenshots || []).map(shot => (
+                            <div
+                              key={shot.id}
+                              className="group relative w-28 h-16 rounded-xl overflow-hidden border border-slate-700 bg-slate-900"
+                            >
+                              <img
+                                src={shot.dataUrl}
+                                alt="Issue screenshot"
+                                onClick={() => setLightboxShot(shot)}
+                                className="w-full h-full object-cover cursor-zoom-in"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setLightboxShot(shot)}
+                                title="Zoom screenshot"
+                                className="absolute bottom-1 left-1 p-1 rounded bg-slate-950/80 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity"
+                              >
+                                <ZoomIn className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateSystemFlag(flag.id, {
+                                    screenshots: (flag.screenshots || []).filter(
+                                      s => s.id !== shot.id
+                                    )
+                                  })
+                                }
+                                title="Remove screenshot"
+                                className="absolute top-1 right-1 p-0.5 rounded bg-slate-950/85 hover:bg-rose-500 text-slate-200 opacity-0 group-hover:opacity-100 transition-opacity"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       {flag.doingWhat && (
                         <div className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800/80 rounded-xl px-3 py-1.5">
                           <span className="text-slate-500 font-bold uppercase text-[10px] tracking-wider mr-1.5">
@@ -1292,6 +1566,20 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                             <span>Felt this again</span>
                           </button>
 
+                          {(flag.screenshots || []).length < MAX_SCREENSHOTS_PER_FLAG && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                attachTargetFlagIdRef.current = flag.id;
+                                existingFileInputRef.current?.click();
+                              }}
+                              className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-800 hover:border-cyan-500/35 text-[10px] font-bold"
+                            >
+                              <ImageIcon className="w-3 h-3" />
+                              <span>+ Screenshot</span>
+                            </button>
+                          )}
+
                           {occs.length > 1 && (
                             <button
                               type="button"
@@ -1348,7 +1636,59 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
             )}
           </div>
         )}
+
+        {/* Hidden shared file input for attaching screenshots to existing flags */}
+        <input
+          ref={existingFileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={e => {
+            const targetId = attachTargetFlagIdRef.current;
+            const files = e.target.files ? Array.from(e.target.files) : [];
+            if (targetId && files.length > 0) {
+              void handleAttachToExistingFlag(targetId, files);
+            }
+            attachTargetFlagIdRef.current = null;
+            e.target.value = '';
+          }}
+        />
       </div>
+
+      {/* Full-Screen Screenshot Lightbox Preview */}
+      {lightboxShot && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/90 backdrop-blur-md p-4 sm:p-8 flex flex-col items-center justify-center gap-3"
+          onClick={e => {
+            if (e.target === e.currentTarget) setLightboxShot(null);
+          }}
+        >
+          <div className="flex items-center gap-2 self-end">
+            <a
+              href={lightboxShot.dataUrl}
+              download={`legio_issue_${lightboxShot.addedAt.slice(0, 10)}.webp`}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-100 border border-slate-700 text-xs font-bold"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setLightboxShot(null)}
+              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700"
+              title="Close preview (Esc)"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <img
+            src={lightboxShot.dataUrl}
+            alt="Full-size issue screenshot"
+            className="max-w-full max-h-[82vh] rounded-2xl border border-slate-700 shadow-2xl object-contain"
+          />
+        </div>
+      )}
     </div>
   );
 };
