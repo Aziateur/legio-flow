@@ -18,7 +18,6 @@ import {
   STRATEGY_PRIORITIES,
   STRATEGY_PRIORITY_META,
   getActiveStageForPlan,
-  getRoadmapStageBindings,
   getWeeklyGoalsAssignedToRoadmap,
   isActiveStrategyPlan,
   isPossibleStrategyPlan,
@@ -29,7 +28,6 @@ import {
   sortStrategyPlansByPriority
 } from '../../lib/planHierarchy';
 import { PARK_REASON_META } from '../../lib/energyAnalytics';
-import { daysBetweenDates, problemMatchesRoadmap } from '../../lib/problems';
 import { ProblemLoggerPanel } from '../problems/ProblemLoggerPanel';
 import { DictateButton, ReadAloudButton, VoiceLangToggle } from '../common/VoiceControls';
 import {
@@ -40,18 +38,12 @@ import {
   Check,
   CheckCircle2,
   Circle,
-  Lock,
-  Unlock,
   ArrowUp,
   ArrowDown,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   ArrowDownToLine,
-  ShieldAlert,
-  Sun,
-  Eye,
-  Crosshair,
   FileText,
   Flag,
   GitBranch,
@@ -103,6 +95,68 @@ const resolveSectionMode = (stage: StrategyStage): StrategySectionMode => {
   // Legacy Stage 0/1/2 plans with gate criteria default to chronological steps; otherwise unordered actions
   if (/^stage\s+\d+/i.test(stage.title) || stage.gateCriterion?.trim()) return 'steps';
   return 'actions';
+};
+
+const isGoalEffectivelyDone = (goal: StrategyProximalGoal): boolean => {
+  if (goal.completed) return true;
+  const branches = goal.branches || [];
+  if (branches.length === 0) return false;
+  const totalBranchItems = branches.reduce((acc, b) => acc + (b.items || []).length, 0);
+  if (totalBranchItems === 0) return false;
+  const doneBranchItems = branches.reduce(
+    (acc, b) => acc + (b.items || []).filter(i => i.completed).length,
+    0
+  );
+  return doneBranchItems === totalBranchItems;
+};
+
+const getStageProgress = (stage: StrategyStage): { done: number; total: number } => {
+  let done = 0;
+  let total = 0;
+  stage.proximalGoals.forEach(g => {
+    const branches = g.branches || [];
+    const branchItems = branches.flatMap(b => b.items || []);
+    if (branchItems.length > 0) {
+      total += branchItems.length;
+      done += branchItems.filter(i => i.completed).length;
+    } else {
+      total += 1;
+      if (g.completed) done += 1;
+    }
+  });
+  return { done, total };
+};
+
+const getPlanProgress = (plan: StrategyPlan): { done: number; total: number; pct: number } => {
+  let done = 0;
+  let total = 0;
+  plan.stages.forEach(st => {
+    if (resolveSectionMode(st) === 'notes') return;
+    const p = getStageProgress(st);
+    done += p.done;
+    total += p.total;
+  });
+  return { done, total, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
+};
+
+const countPlanPaperItems = (plan: StrategyPlan): number => {
+  let count = 0;
+  plan.stages.forEach(st => {
+    if (resolveSectionMode(st) === 'notes') count += 1;
+    st.proximalGoals.forEach(g => {
+      if (g.needsPaper) count += 1;
+      (g.subSteps || []).forEach(sub => {
+        if (sub.needsPaper) count += 1;
+      });
+      (g.branches || []).forEach(br => {
+        if (br.needsPaper) count += 1;
+        (br.items || []).forEach(it => {
+          if (it.needsPaper) count += 1;
+        });
+      });
+    });
+  });
+  return count;
 };
 
 const createEmptySection = (mode: StrategySectionMode, count: number): StrategyStage => ({
@@ -171,13 +225,10 @@ export const StrategyRoadmapsView: React.FC = () => {
     selectedWeekId,
     saveWeeklyPlan,
     setSelectedWeekId,
-    monthlyPlans,
     getMonthlyPlan,
     saveMonthlyPlan,
-    quarterlyPlans,
     getQuarterlyPlan,
     saveQuarterlyPlan,
-    problems,
     setPlanningSubTab
   } = useStorage();
 
@@ -1295,11 +1346,6 @@ export const StrategyRoadmapsView: React.FC = () => {
     setTimeout(() => setCopiedMarkdown(false), 2200);
   };
 
-  const getActiveStageIndex = (plan: StrategyPlan): number => {
-    const idx = plan.stages.findIndex(s => !s.gatePassed);
-    return idx === -1 ? Math.max(0, plan.stages.length - 1) : idx;
-  };
-
   const allCollapsed =
     activePlan !== null &&
     activePlan.stages.length > 0 &&
@@ -1352,9 +1398,9 @@ export const StrategyRoadmapsView: React.FC = () => {
             {plan.stages.length > 0 && (
               <span
                 className="shrink-0 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-[10px] font-mono font-bold text-slate-400"
-                title="Previously written stages are preserved if you promote this back to Active"
+                title="Previously written sections are preserved if you promote this back to Active"
               >
-                {plan.stages.length} stages saved
+                {plan.stages.length} sections saved
               </span>
             )}
           </div>
@@ -1438,7 +1484,7 @@ export const StrategyRoadmapsView: React.FC = () => {
             type="text"
             value={plan.activationCondition || ''}
             onChange={e => updatePlanById(plan.id, { activationCondition: e.target.value })}
-            placeholder="e.g. Only activate when main roadmap passes Stage 2 & monthly cash reserve > $10k..."
+            placeholder="e.g. Only activate when main roadmap hits its target outcome & monthly cash reserve > $10k..."
             className="w-full bg-slate-900/90 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder-slate-600 focus:outline-none transition-colors"
           />
         </div>
@@ -1538,13 +1584,9 @@ export const StrategyRoadmapsView: React.FC = () => {
               <div className="space-y-2">
                 {activePlans.map(plan => {
                   const isSelected = !isViewingPossibleBoard && activePlan?.id === plan.id;
-                  const passedGates = plan.stages.filter(s => s.gatePassed).length;
-                  const activeIdx = getActiveStageIndex(plan);
-                  const activeStage = plan.stages[activeIdx];
-                  const pct =
-                    plan.stages.length > 0
-                      ? Math.round((passedGates / plan.stages.length) * 100)
-                      : 0;
+                  const prog = getPlanProgress(plan);
+                  const paperCount = countPlanPaperItems(plan);
+                  const outcomeLine = (plan.targetOutcome ?? plan.description ?? '').trim();
 
                   return (
                     <button
@@ -1577,28 +1619,42 @@ export const StrategyRoadmapsView: React.FC = () => {
                             {plan.title || 'Untitled Plan'}
                           </span>
                         </div>
-                        <span className="shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">
-                          {passedGates}/{plan.stages.length} gates
+                        <span
+                          className={`shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                            prog.total > 0 && prog.done === prog.total
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                              : 'bg-slate-900 text-slate-400 border-slate-800'
+                          }`}
+                        >
+                          {prog.total > 0 ? `${prog.done}/${prog.total}` : `${plan.stages.length} sec`}
                         </span>
                       </div>
 
-                      {activeStage && (
-                        <div className="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
-                          {plan.status === 'paused' && (
-                            <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px] font-extrabold uppercase">
-                              Paused
-                            </span>
-                          )}
-                          <span className="truncate">
-                            Now: <span className="text-slate-300 font-medium">{activeStage.title}</span>
+                      <div className="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
+                        {plan.status === 'paused' && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px] font-extrabold uppercase">
+                            Paused
                           </span>
-                        </div>
-                      )}
+                        )}
+                        {paperCount > 0 && (
+                          <span className="shrink-0 inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 text-[9px] font-extrabold">
+                            <PenTool className="w-2.5 h-2.5" />
+                            <span>{paperCount}</span>
+                          </span>
+                        )}
+                        <span className="truncate">
+                          {outcomeLine ? (
+                            <span className="text-slate-300">{outcomeLine}</span>
+                          ) : (
+                            <span className="text-slate-500 italic">No target outcome set</span>
+                          )}
+                        </span>
+                      </div>
 
                       <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
                         <div
                           className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
-                          style={{ width: `${pct}%` }}
+                          style={{ width: `${prog.pct}%` }}
                         />
                       </div>
                     </button>
@@ -2012,9 +2068,9 @@ export const StrategyRoadmapsView: React.FC = () => {
           ) : !activePlan ? (
             <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-12 text-center space-y-4 shadow-xl">
               <BookOpen className="w-10 h-10 text-amber-400 mx-auto" />
-              <h2 className="text-xl font-extrabold text-slate-100">Create a Written Strategy Plan</h2>
+              <h2 className="text-xl font-extrabold text-slate-100">Create a Living Roadmap</h2>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
-                Map out sequential stages, system states, proximal goals, discipline boundaries, day-in-a-life stories, and the exact gates to unlock each next level — or list Possible Roadmaps with activation parameters.
+                Define the Target Outcome, capture Unordered Actions, sharpen them into Chronological Steps with Parallel Branches, flag anything fuzzy for Paper brainstorming, and pull steps into Week / Month / Quarter when ready — or park Possible Roadmaps with activation parameters.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2.5">
                 <button
@@ -2219,33 +2275,6 @@ export const StrategyRoadmapsView: React.FC = () => {
                     >
                       {allCollapsed ? 'Expand All' : 'Collapse All'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddSection('actions')}
-                      className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm transition-colors"
-                      title="Add an unordered Action Cluster"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Action Cluster</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddSection('steps')}
-                      className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-extrabold transition-colors"
-                      title="Add a chronological 1 → 2 → 3 Step Sequence"
-                    >
-                      <ListOrdered className="w-3.5 h-3.5" />
-                      <span>Steps</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddSection('notes')}
-                      className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/35 text-xs font-extrabold transition-colors"
-                      title="Add a Paper Stage — something that must be brainstormed on paper first"
-                    >
-                      <PenTool className="w-3.5 h-3.5" />
-                      <span>Needs Paper</span>
-                    </button>
                   </div>
                 </div>
 
@@ -2365,9 +2394,8 @@ export const StrategyRoadmapsView: React.FC = () => {
                 <div className="flex items-center gap-2 overflow-x-auto pt-3 border-t border-slate-800/80 pb-1">
                   {activePlan.stages.map((stage) => {
                     const mode = resolveSectionMode(stage);
-                    const total = stage.proximalGoals.length;
-                    const done = stage.proximalGoals.filter(g => g.completed).length;
-                    const allDone = total > 0 && done === total;
+                    const { done, total } = getStageProgress(stage);
+                    const allDone = mode !== 'notes' && total > 0 && done === total;
                     return (
                       <button
                         key={stage.id}
@@ -2380,7 +2408,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                           });
                         }}
                         className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all ${
-                          allDone || stage.gatePassed
+                          allDone
                             ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                             : mode === 'steps'
                             ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
@@ -2555,9 +2583,8 @@ export const StrategyRoadmapsView: React.FC = () => {
                 {activePlan.stages.map((stage, idx) => {
                   const mode = resolveSectionMode(stage);
                   const isCollapsed = Boolean(collapsedStageIds[stage.id]);
-                  const completedGoals = stage.proximalGoals.filter(g => g.completed).length;
-                  const totalGoals = stage.proximalGoals.length;
-                  const allDone = totalGoals > 0 && completedGoals === totalGoals;
+                  const { done: completedGoals, total: totalGoals } = getStageProgress(stage);
+                  const allDone = mode !== 'notes' && totalGoals > 0 && completedGoals === totalGoals;
                   const legacyFieldsCount = [
                     stage.gateCriterion,
                     stage.notPossibleUntil,
@@ -2572,7 +2599,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                       id={`strategy_stage_${stage.id}`}
                       key={stage.id}
                       className={`rounded-3xl border shadow-xl overflow-hidden transition-all ${
-                        allDone || stage.gatePassed
+                        allDone
                           ? 'bg-slate-900/85 border-emerald-500/30'
                           : mode === 'notes'
                           ? 'bg-slate-900/95 border-violet-500/40'
@@ -2742,6 +2769,21 @@ export const StrategyRoadmapsView: React.FC = () => {
                                 placeholder="What needs to be brainstormed on paper here? Once you work it out on paper, transcribe or dictate the bullets here and convert them into Actions or Steps below..."
                                 className="w-full bg-slate-950/90 border border-violet-500/30 focus:border-violet-400/60 rounded-2xl p-4 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
                               />
+                              {stage.proximalGoals.length > 0 && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400">
+                                  <span>
+                                    {stage.proximalGoals.length} existing item
+                                    {stage.proximalGoals.length === 1 ? '' : 's'} preserved in this section.
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateStage(stage.id, { mode: 'steps' })}
+                                    className="text-cyan-300 hover:text-cyan-200 font-bold"
+                                  >
+                                    Switch back to Steps →
+                                  </button>
+                                </div>
+                              )}
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   type="button"
@@ -2823,7 +2865,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                               : 'bg-slate-950/85 border-slate-800 hover:border-slate-700'
                                           }`}
                                         >
-                                          <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+                                          <div className="group/row flex flex-wrap items-center gap-2 px-3 py-2.5">
                                             {/* Step Number Badge (steps mode) or Checkbox (actions mode) */}
                                             {mode === 'steps' ? (
                                               <button
@@ -2837,14 +2879,18 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                 }
                                                 title={goal.completed ? 'Mark step incomplete' : 'Mark step done'}
                                                 className={`w-6 h-6 rounded-lg font-mono text-[11px] font-extrabold flex items-center justify-center shrink-0 transition-all ${
-                                                  goal.completed
+                                                  isGoalEffectivelyDone(goal)
                                                     ? 'bg-emerald-500 text-slate-950'
                                                     : hasBranches
                                                     ? 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/50'
                                                     : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35'
                                                 }`}
                                               >
-                                                {goal.completed ? <Check className="w-3.5 h-3.5" /> : gIdx + 1}
+                                                {isGoalEffectivelyDone(goal) ? (
+                                                  <Check className="w-3.5 h-3.5" />
+                                                ) : (
+                                                  gIdx + 1
+                                                )}
                                               </button>
                                             ) : (
                                               <button
@@ -3000,25 +3046,27 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                 <Flag className="w-3 h-3" />
                                               </button>
 
-                                              {/* Reorder arrows */}
-                                              <button
-                                                type="button"
-                                                onClick={() => handleMoveGoalInStage(stage.id, gIdx, -1)}
-                                                disabled={gIdx === 0}
-                                                title="Move up"
-                                                className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                              >
-                                                <ArrowUp className="w-3 h-3" />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleMoveGoalInStage(stage.id, gIdx, 1)}
-                                                disabled={gIdx === stage.proximalGoals.length - 1}
-                                                title="Move down"
-                                                className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                              >
-                                                <ArrowDown className="w-3 h-3" />
-                                              </button>
+                                              {/* Reorder arrows (subtle until hover) */}
+                                              <div className="inline-flex items-center opacity-50 group-hover/row:opacity-100 transition-opacity">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleMoveGoalInStage(stage.id, gIdx, -1)}
+                                                  disabled={gIdx === 0}
+                                                  title="Move up"
+                                                  className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                                >
+                                                  <ArrowUp className="w-3 h-3" />
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleMoveGoalInStage(stage.id, gIdx, 1)}
+                                                  disabled={gIdx === stage.proximalGoals.length - 1}
+                                                  title="Move down"
+                                                  className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
+                                                >
+                                                  <ArrowDown className="w-3 h-3" />
+                                                </button>
+                                              </div>
 
                                               {/* Break down into simple sub-steps (when not using parallel branches) */}
                                               {!hasBranches && (
@@ -3042,24 +3090,26 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                 </button>
                                               )}
 
-                                              {/* Fork into Parallel Branches (or add another branch) */}
-                                              <button
-                                                type="button"
-                                                onClick={() => handleAddBranchToGoal(stage.id, goal.id)}
-                                                title={
-                                                  hasBranches
-                                                    ? 'Add another parallel branch to this step'
-                                                    : 'Run parallel branches inside this step that converge at the next step'
-                                                }
-                                                className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                  hasBranches
-                                                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35 hover:bg-cyan-500/25'
-                                                    : 'bg-slate-900 text-cyan-400/90 border-slate-800 hover:border-cyan-500/40 hover:text-cyan-300'
-                                                }`}
-                                              >
-                                                <GitBranch className="w-2.5 h-2.5" />
-                                                <span>{hasBranches ? '+ Branch' : '+ Parallel'}</span>
-                                              </button>
+                                              {/* Fork into Parallel Branches (only in Chronological Steps mode, or if already branched) */}
+                                              {(mode === 'steps' || hasBranches) && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleAddBranchToGoal(stage.id, goal.id)}
+                                                  title={
+                                                    hasBranches
+                                                      ? 'Add another parallel branch to this step'
+                                                      : 'Run parallel branches inside this step that converge at the next step'
+                                                  }
+                                                  className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                                                    hasBranches
+                                                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35 hover:bg-cyan-500/25'
+                                                      : 'bg-slate-900 text-cyan-400/90 border-slate-800 hover:border-cyan-500/40 hover:text-cyan-300'
+                                                  }`}
+                                                >
+                                                  <GitBranch className="w-2.5 h-2.5" />
+                                                  <span>{hasBranches ? '+ Branch' : '+ Parallel'}</span>
+                                                </button>
+                                              )}
 
                                               {/* Move to another section when 2+ sections exist */}
                                               {otherSections.length > 0 && (
@@ -3071,7 +3121,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                     }
                                                   }}
                                                   title="Move item to another section (e.g. from Action Cluster to Chronological Steps)"
-                                                  className="rounded-md bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[82px]"
+                                                  className="rounded-md bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[78px] opacity-65 group-hover/row:opacity-100 transition-opacity"
                                                 >
                                                   <option value="">Move →</option>
                                                   {otherSections.map(os => (
@@ -3082,57 +3132,62 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                 </select>
                                               )}
 
-                                              {/* Pull to Calendar Plans (Quarter / Month / Week) */}
-                                              <button
-                                                type="button"
-                                                onClick={() => handlePullGoalToQuarter(goal.text, goalLinks)}
-                                                title={
-                                                  inQuarter
-                                                    ? `In ${activeQuarterKey} — open Quarterly Plan`
-                                                    : `Pull into ${activeQuarterKey} Quarterly Plan`
-                                                }
-                                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                  inQuarter
-                                                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
-                                                    : 'bg-slate-900 text-cyan-400 border-slate-800 hover:border-cyan-500/40'
-                                                }`}
+                                              {/* Unified Segmented Pull to Calendar Pill (Quarter | Month | Week) */}
+                                              <div
+                                                className="inline-flex items-center rounded-md border border-slate-800 bg-slate-900 overflow-hidden divide-x divide-slate-800"
+                                                title="Pull this item into your Quarter, Month, or Week plan"
                                               >
-                                                {inQuarter ? `✓ ${activeQuarterKey.slice(5)}` : `+ ${activeQuarterKey.slice(5)}`}
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => handlePullGoalToMonth(goal.text, goalLinks)}
-                                                title={
-                                                  inMonth
-                                                    ? `In ${activeMonthKey} — open Monthly Plan`
-                                                    : `Pull into ${activeMonthKey} Monthly Plan`
-                                                }
-                                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                  inMonth
-                                                    ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
-                                                    : 'bg-slate-900 text-purple-400 border-slate-800 hover:border-purple-500/40'
-                                                }`}
-                                              >
-                                                {inMonth ? '✓ Mo' : '+ Mo'}
-                                              </button>
-                                              {activeWeeklyPlan && (
                                                 <button
                                                   type="button"
-                                                  onClick={() => handlePullGoalToWeek(goal.text, goalLinks)}
+                                                  onClick={() => handlePullGoalToQuarter(goal.text, goalLinks)}
                                                   title={
-                                                    inWeek
-                                                      ? `In Week ${activeWeeklyPlan.weekNumber} — open Weekly Plan`
-                                                      : `Pull into Week ${activeWeeklyPlan.weekNumber}`
+                                                    inQuarter
+                                                      ? `In ${activeQuarterKey} — open Quarterly Plan`
+                                                      : `Pull into ${activeQuarterKey} Quarterly Plan`
                                                   }
-                                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                    inWeek
-                                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                                                      : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
+                                                  className={`px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                                    inQuarter
+                                                      ? 'bg-cyan-500/20 text-cyan-300'
+                                                      : 'text-cyan-400/80 hover:bg-slate-800 hover:text-cyan-300'
                                                   }`}
                                                 >
-                                                  {inWeek ? `✓ W${activeWeeklyPlan.weekNumber}` : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                  {inQuarter ? `✓${activeQuarterKey.slice(5)}` : activeQuarterKey.slice(5)}
                                                 </button>
-                                              )}
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handlePullGoalToMonth(goal.text, goalLinks)}
+                                                  title={
+                                                    inMonth
+                                                      ? `In ${activeMonthKey} — open Monthly Plan`
+                                                      : `Pull into ${activeMonthKey} Monthly Plan`
+                                                  }
+                                                  className={`px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                                    inMonth
+                                                      ? 'bg-purple-500/20 text-purple-300'
+                                                      : 'text-purple-400/80 hover:bg-slate-800 hover:text-purple-300'
+                                                  }`}
+                                                >
+                                                  {inMonth ? '✓Mo' : 'Mo'}
+                                                </button>
+                                                {activeWeeklyPlan && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handlePullGoalToWeek(goal.text, goalLinks)}
+                                                    title={
+                                                      inWeek
+                                                        ? `In Week ${activeWeeklyPlan.weekNumber} — open Weekly Plan`
+                                                        : `Pull into Week ${activeWeeklyPlan.weekNumber}`
+                                                    }
+                                                    className={`px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                                      inWeek
+                                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                                        : 'text-amber-300/90 hover:bg-slate-800 hover:text-amber-200'
+                                                    }`}
+                                                  >
+                                                    {inWeek ? `✓W${activeWeeklyPlan.weekNumber}` : `W${activeWeeklyPlan.weekNumber}`}
+                                                  </button>
+                                                )}
+                                              </div>
 
                                               <button
                                                 type="button"
@@ -3142,7 +3197,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                   })
                                                 }
                                                 title="Remove item"
-                                                className="p-1 rounded text-slate-500 hover:text-rose-400 transition-colors"
+                                                className="p-1 rounded text-slate-500 hover:text-rose-400 opacity-50 group-hover/row:opacity-100 transition-all"
                                               >
                                                 <Trash2 className="w-3.5 h-3.5" />
                                               </button>
@@ -3285,6 +3340,23 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                           className="flex-1 min-w-[140px] bg-transparent text-xs font-bold text-slate-100 placeholder-slate-600 focus:outline-none focus:bg-slate-950/70 rounded px-1.5 py-0.5"
                                                         />
 
+                                                        {branch.needsPaper && (
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              setOpenPaperNoteIds(prev => ({
+                                                                ...prev,
+                                                                [branch.id]: !prev[branch.id]
+                                                              }))
+                                                            }
+                                                            title="Flagged to break down on paper — click to add/edit note"
+                                                            className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md bg-violet-500/20 text-violet-200 border border-violet-400/45 text-[10px] font-extrabold shrink-0 hover:bg-violet-500/30"
+                                                          >
+                                                            <PenTool className="w-2.5 h-2.5" />
+                                                            <span>Paper</span>
+                                                          </button>
+                                                        )}
+
                                                         <span
                                                           className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
                                                             brAllDone
@@ -3375,6 +3447,36 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                           </button>
                                                         </div>
                                                       </div>
+
+                                                      {/* Optional 1-line Paper Flag Note on Branch */}
+                                                      {branch.needsPaper &&
+                                                        (Boolean(openPaperNoteIds[branch.id]) ||
+                                                          Boolean(branch.paperFlagNote?.trim())) && (
+                                                          <div className="px-3 py-1.5 border-t border-violet-500/25 bg-violet-500/5 flex items-center gap-1.5">
+                                                            <PenTool className="w-3 h-3 text-violet-300 shrink-0" />
+                                                            <input
+                                                              type="text"
+                                                              value={branch.paperFlagNote || ''}
+                                                              onChange={e =>
+                                                                handleUpdateBranch(stage.id, goal.id, branch.id, {
+                                                                  paperFlagNote: e.target.value
+                                                                })
+                                                              }
+                                                              placeholder="Optional: what feels wrong about this branch?"
+                                                              className="flex-1 bg-slate-950/80 border border-violet-500/35 rounded-lg px-2 py-0.5 text-[11px] text-violet-100 placeholder-slate-500 focus:outline-none"
+                                                            />
+                                                            <DictateButton
+                                                              size="xs"
+                                                              title="Dictate what feels wrong about this branch"
+                                                              onTranscript={text => {
+                                                                const prev = (branch.paperFlagNote || '').trim();
+                                                                handleUpdateBranch(stage.id, goal.id, branch.id, {
+                                                                  paperFlagNote: prev ? `${prev} ${text}` : text
+                                                                });
+                                                              }}
+                                                            />
+                                                          </div>
+                                                        )}
 
                                                       {/* Branch Dropdown Body */}
                                                       {!brCollapsed && (
@@ -4120,10 +4222,10 @@ export const StrategyRoadmapsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleAddSection('notes')}
-                  className="py-3 rounded-2xl border border-dashed border-slate-800 hover:border-slate-600 bg-slate-900/40 hover:bg-slate-900/80 text-xs font-extrabold text-slate-400 hover:text-slate-200 flex items-center justify-center space-x-2 transition-all"
+                  className="py-3 rounded-2xl border border-dashed border-violet-500/35 hover:border-violet-400/60 bg-violet-500/5 hover:bg-violet-500/15 text-xs font-extrabold text-violet-300 hover:text-violet-200 flex items-center justify-center space-x-2 transition-all"
                 >
-                  <FileText className="w-4 h-4" />
-                  <span>+ Paper Notes</span>
+                  <PenTool className="w-4 h-4" />
+                  <span>+ Needs Paper</span>
                 </button>
               </div>
             </>

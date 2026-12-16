@@ -1191,7 +1191,6 @@ export const WeeklyGoalCrusherView: React.FC = () => {
                         <Compass className="w-3 h-3 shrink-0" />
                         <span>
                           {sp.title}
-                          {activeStageInfo ? ` · Stage ${activeStageInfo.stageIndex}` : ''}
                           {assignedCount > 0 ? ` (${assignedCount})` : ''}
                         </span>
                       </button>
@@ -1440,6 +1439,51 @@ export const WeeklyGoalCrusherView: React.FC = () => {
                           ? pullTargetByRoadmap[sp.id]
                           : assignedWeeklyGoals[0]?.id || '__new__';
 
+                      const totalPlanItems = sp.stages.reduce((acc, st) => {
+                        if (st.mode === 'notes') return acc;
+                        return (
+                          acc +
+                          st.proximalGoals.reduce((gAcc, g) => {
+                            const bItems = (g.branches || []).flatMap(b => b.items || []);
+                            return gAcc + (bItems.length > 0 ? bItems.length : 1);
+                          }, 0)
+                        );
+                      }, 0);
+                      const donePlanItems = sp.stages.reduce((acc, st) => {
+                        if (st.mode === 'notes') return acc;
+                        return (
+                          acc +
+                          st.proximalGoals.reduce((gAcc, g) => {
+                            const bItems = (g.branches || []).flatMap(b => b.items || []);
+                            return (
+                              gAcc +
+                              (bItems.length > 0
+                                ? bItems.filter(i => i.completed).length
+                                : g.completed
+                                ? 1
+                                : 0)
+                            );
+                          }, 0)
+                        );
+                      }, 0);
+                      const paperFlagCount = sp.stages.reduce((acc, st) => {
+                        let c = st.mode === 'notes' ? 1 : 0;
+                        st.proximalGoals.forEach(g => {
+                          if (g.needsPaper) c += 1;
+                          (g.subSteps || []).forEach(sub => {
+                            if (sub.needsPaper) c += 1;
+                          });
+                          (g.branches || []).forEach(br => {
+                            if (br.needsPaper) c += 1;
+                            (br.items || []).forEach(it => {
+                              if (it.needsPaper) c += 1;
+                            });
+                          });
+                        });
+                        return acc + c;
+                      }, 0);
+                      const outcomeSnippet = (sp.targetOutcome ?? sp.description ?? '').trim();
+
                       return (
                         <div
                           key={sp.id}
@@ -1458,13 +1502,23 @@ export const WeeklyGoalCrusherView: React.FC = () => {
                               <span className="text-sm font-extrabold text-amber-300 truncate">
                                 {sp.title || 'Untitled Plan'}
                               </span>
-                              {activeStage ? (
-                                <span className="px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[10px] font-bold text-slate-300">
-                                  Active: STAGE {activeStageIdx} — {activeStage.title}
+                              {totalPlanItems > 0 && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-lg border font-mono text-[10px] font-bold ${
+                                    donePlanItems === totalPlanItems
+                                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                      : 'bg-slate-950 border-slate-800 text-slate-300'
+                                  }`}
+                                >
+                                  {donePlanItems}/{totalPlanItems} done
                                 </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold">
-                                  All Gates Passed ✓
+                              )}
+                              {paperFlagCount > 0 && (
+                                <span
+                                  className="px-2 py-0.5 rounded-lg bg-violet-500/15 border border-violet-500/35 text-violet-300 text-[10px] font-bold"
+                                  title="Items or sections in this roadmap flagged for paper brainstorming"
+                                >
+                                  ✏️ {paperFlagCount} paper
                                 </span>
                               )}
                             </div>
@@ -1476,6 +1530,14 @@ export const WeeklyGoalCrusherView: React.FC = () => {
                               Open Plan →
                             </button>
                           </div>
+                          {outcomeSnippet && (
+                            <div className="text-[11px] text-slate-400 px-1 truncate">
+                              <span className="text-emerald-400 font-bold uppercase text-[9px] tracking-wider mr-1.5">
+                                Outcome:
+                              </span>
+                              {outcomeSnippet}
+                            </div>
+                          )}
 
                           {/* Destination Weekly Goal Picker for this Roadmap */}
                           {assignedWeeklyGoals.length > 0 ? (
@@ -1541,6 +1603,11 @@ export const WeeklyGoalCrusherView: React.FC = () => {
                                                     <span className="font-mono text-cyan-400 mr-1.5">{pgIdx + 1}.</span>
                                                   ) : null}
                                                   {pg.text}
+                                                  {pg.needsPaper && (
+                                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/35 text-[9px] font-extrabold uppercase">
+                                                      Paper
+                                                    </span>
+                                                  )}
                                                 </span>
                                                 <button
                                                   type="button"
