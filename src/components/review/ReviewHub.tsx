@@ -102,6 +102,7 @@ import {
   X, 
   FilePlus,
   Compass,
+  ArrowLeft,
   ArrowRight,
   Moon,
   Zap
@@ -1703,6 +1704,32 @@ export const ReviewHub: React.FC = () => {
                   </button>
                 )}
               </div>
+            )}
+
+            {/* Contextual Review → Plan Bridge (keeps exact selectedDate / selectedWeekId) */}
+            {(reviewSubTab === 'daily' ||
+              reviewSubTab === 'weekly' ||
+              reviewSubTab === 'monthly' ||
+              reviewSubTab === 'quarterly' ||
+              reviewSubTab === 'yearly') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('planning');
+                  setPlanningSubTab(reviewSubTab);
+                }}
+                title={`Jump back to ${reviewSubTab.charAt(0).toUpperCase() + reviewSubTab.slice(1)} Plan (keeps current date/week)`}
+                className="flex items-center space-x-1.5 px-3 py-2 rounded-2xl bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 border border-amber-500/35 font-bold text-xs transition-all whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>
+                  {reviewSubTab === 'daily' && 'Daily Plan'}
+                  {reviewSubTab === 'weekly' && 'Weekly Plan'}
+                  {reviewSubTab === 'monthly' && 'Monthly Plan'}
+                  {reviewSubTab === 'quarterly' && 'Quarterly Plan'}
+                  {reviewSubTab === 'yearly' && 'Yearly Plan'}
+                </span>
+              </button>
             )}
 
             {/* Compact Single-Plus Action Button */}

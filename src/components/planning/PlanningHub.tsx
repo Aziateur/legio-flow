@@ -60,6 +60,7 @@ import {
   ChevronDown,
   ChevronUp,
   ArrowUpRight,
+  ArrowRight,
   Layers,
   X,
   FilePlus,
@@ -828,6 +829,32 @@ export const PlanningHub: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate:
                   </button>
                 )}
               </div>
+            )}
+
+            {/* Contextual Plan → Review Bridge (keeps exact selectedDate / selectedWeekId) */}
+            {(planningSubTab === 'daily' ||
+              planningSubTab === 'weekly' ||
+              planningSubTab === 'monthly' ||
+              planningSubTab === 'quarterly' ||
+              planningSubTab === 'yearly') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('review');
+                  setReviewSubTab(planningSubTab);
+                }}
+                title={`Jump directly to ${planningSubTab.charAt(0).toUpperCase() + planningSubTab.slice(1)} Review (keeps current date/week)`}
+                className="flex items-center space-x-1.5 px-3 py-2 rounded-2xl bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border border-cyan-500/35 font-bold text-xs transition-all whitespace-nowrap shrink-0"
+              >
+                <span>
+                  {planningSubTab === 'daily' && 'Daily Review'}
+                  {planningSubTab === 'weekly' && 'Weekly Review'}
+                  {planningSubTab === 'monthly' && 'Monthly Review'}
+                  {planningSubTab === 'quarterly' && 'Quarterly Review'}
+                  {planningSubTab === 'yearly' && 'Yearly Review'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             )}
 
             {/* Compact New Plan button */}

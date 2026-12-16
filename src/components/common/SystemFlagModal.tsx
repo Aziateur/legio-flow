@@ -6,7 +6,12 @@ import {
   SystemFlagSeverity,
   SystemFlagStatus
 } from '../../types/schema';
-import { compressScreenshotToDataUrl } from '../../lib/imageCompress';
+import {
+  buildLabeledScreenshotsSheetPng,
+  compressScreenshotToDataUrl,
+  copyPngBlobToClipboard,
+  dataUrlToPngBlob
+} from '../../lib/imageCompress';
 import { DictateButton, VoiceLangToggle } from './VoiceControls';
 import {
   Flag,
@@ -267,6 +272,8 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
   const [editingResId, setEditingResId] = useState<string | null>(null);
   const [resDraft, setResDraft] = useState('');
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [copiedShotsState, setCopiedShotsState] = useState<'idle' | 'working' | 'done'>('idle');
+  const [copiedShotId, setCopiedShotId] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -472,32 +479,88 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     setTimeout(() => setJustSavedMsg(null), 2600);
   };
 
-  const handleCopyUpdatesBrief = () => {
+  const openScreenshotsList = useMemo(() => {
+    const items: Array<{ label: string; dataUrl: string }> = [];
+    updatesByFeature.forEach(([featureName, flags]) => {
+      flags.forEach((flag, idx) => {
+        const shots = Array.isArray(flag.screenshots) ? flag.screenshots : [];
+        shots.forEach((shot, sIdx) => {
+          items.push({
+            label: `[${featureName}] #${idx + 1}${shots.length > 1 ? ` (${sIdx + 1}/${shots.length})` : ''}: ${(
+              flag.proposedUpdate?.trim() || flag.whatFeelsOff
+            ).slice(0, 75)}`,
+            dataUrl: shot.dataUrl
+          });
+        });
+      });
+    });
+    return items;
+  }, [updatesByFeature]);
+
+  const handleCopySingleShot = async (shot: SystemFlagScreenshot) => {
+    try {
+      const pngBlob = await dataUrlToPngBlob(shot.dataUrl);
+      await copyPngBlobToClipboard(pngBlob);
+      setCopiedShotId(shot.id);
+      setTimeout(() => setCopiedShotId(prev => (prev === shot.id ? null : prev)), 2000);
+    } catch {
+      alert('Could not copy image to clipboard in this browser — use Download instead.');
+    }
+  };
+
+  const handleCopyAllScreenshots = async () => {
+    if (openScreenshotsList.length === 0) return;
+    setCopiedShotsState('working');
+    try {
+      const pngBlob = await buildLabeledScreenshotsSheetPng(openScreenshotsList);
+      await copyPngBlobToClipboard(pngBlob);
+      setCopiedShotsState('done');
+      setTimeout(() => setCopiedShotsState('idle'), 2400);
+    } catch {
+      setCopiedShotsState('idle');
+      alert('Could not copy screenshots to clipboard in this browser.');
+    }
+  };
+
+  const escapeHtml = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const handleCopyUpdatesBrief = async () => {
     const lines: string[] = [];
+    const htmlParts: string[] = [];
     lines.push(`# LEGIO — App Updates To Do (${openFlags.length} open)`);
     lines.push(`Exported: ${todayDate} ${formatNowTime()}`);
     lines.push('');
 
+    htmlParts.push(`<h1>LEGIO — App Updates To Do (${openFlags.length} open)</h1>`);
+    htmlParts.push(`<p><em>Exported: ${escapeHtml(todayDate)} ${escapeHtml(formatNowTime())}</em></p>`);
+
     if (updatesByFeature.length === 0) {
       lines.push('No open feature issues or pending app updates.');
+      htmlParts.push('<p>No open feature issues or pending app updates.</p>');
     } else {
       updatesByFeature.forEach(([featureName, flags]) => {
         lines.push(`## ${featureName} (${flags.length})`);
+        htmlParts.push(`<h2>${escapeHtml(featureName)} (${flags.length})</h2>`);
         flags.forEach((flag, idx) => {
-          const occs = flag.occurrences || [];
+          const occs = Array.isArray(flag.occurrences) ? flag.occurrences : [];
+          const shots = Array.isArray(flag.screenshots) ? flag.screenshots : [];
           const sevLabel = SEVERITY_META[flag.severity]?.label || flag.severity;
+          const headline = flag.proposedUpdate?.trim()
+            ? `UPDATE NEEDED: ${flag.proposedUpdate.trim()}`
+            : 'Needs design / update';
           lines.push(
-            `${idx + 1}. **[${sevLabel}${occs.length > 1 ? ` · ${occs.length}×` : ''}]** ${
-              flag.proposedUpdate?.trim()
-                ? `UPDATE NEEDED: ${flag.proposedUpdate.trim()}`
-                : 'Needs design / update'
-            }`
+            `${idx + 1}. **[${sevLabel}${occs.length > 1 ? ` · ${occs.length}×` : ''}]** ${headline}`
           );
           lines.push(`   - **What felt off:** ${flag.whatFeelsOff}`);
           if (flag.doingWhat?.trim()) {
             lines.push(`   - **Doing what:** ${flag.doingWhat.trim()}`);
           }
-          if (flag.feelTags.length > 0) {
+          if ((flag.feelTags || []).length > 0) {
             lines.push(`   - **Feels like:** ${flag.feelTags.join(', ')}`);
           }
           if (occs.length > 0) {
@@ -508,12 +571,62 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
               }${occs.length > 1 ? ` (+${occs.length - 1} earlier)` : ''}`
             );
           }
+          if (shots.length > 0) {
+            lines.push(`   - **Screenshots attached:** ${shots.length} (paste via "Copy Screenshots" or rich HTML paste)`);
+          }
+
+          htmlParts.push(
+            `<p><strong>${idx + 1}. [${escapeHtml(sevLabel)}${occs.length > 1 ? ` · ${occs.length}×` : ''}] ${escapeHtml(headline)}</strong></p>`
+          );
+          htmlParts.push('<ul>');
+          htmlParts.push(`<li><strong>What felt off:</strong> ${escapeHtml(flag.whatFeelsOff)}</li>`);
+          if (flag.doingWhat?.trim()) {
+            htmlParts.push(`<li><strong>Doing what:</strong> ${escapeHtml(flag.doingWhat.trim())}</li>`);
+          }
+          if ((flag.feelTags || []).length > 0) {
+            htmlParts.push(`<li><strong>Feels like:</strong> ${escapeHtml(flag.feelTags.join(', '))}</li>`);
+          }
+          if (occs.length > 0) {
+            const latest = occs[0];
+            htmlParts.push(
+              `<li><strong>When &amp; Context:</strong> ${escapeHtml(latest.date)} ${escapeHtml(latest.time)} · ${escapeHtml(latest.area)}${
+                latest.contextLine ? ` (${escapeHtml(latest.contextLine)})` : ''
+              }</li>`
+            );
+          }
+          htmlParts.push('</ul>');
+          shots.forEach((shot, sIdx) => {
+            htmlParts.push(
+              `<p><img src="${shot.dataUrl}" alt="${escapeHtml(featureName)} screenshot ${sIdx + 1}" style="max-width:720px;border-radius:8px;" /></p>`
+            );
+          });
         });
         lines.push('');
       });
     }
 
-    navigator.clipboard.writeText(lines.join('\n').trim());
+    const plainText = lines.join('\n').trim();
+    const htmlDoc = htmlParts.join('\n');
+
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard?.write &&
+        typeof ClipboardItem !== 'undefined'
+      ) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': new Blob([plainText], { type: 'text/plain' }),
+            'text/html': new Blob([htmlDoc], { type: 'text/html' })
+          })
+        ]);
+      } else {
+        await navigator.clipboard.writeText(plainText);
+      }
+    } catch {
+      await navigator.clipboard.writeText(plainText);
+    }
+
     setCopiedBrief(true);
     setTimeout(() => setCopiedBrief(false), 2200);
   };
@@ -603,19 +716,43 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
           </div>
 
           {tab !== 'capture' && systemFlags.length > 0 && (
-            <button
-              type="button"
-              onClick={handleCopyUpdatesBrief}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-bold transition-colors"
-              title="Copy your pending app updates grouped by feature as Markdown"
-            >
-              {copiedBrief ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="w-3.5 h-3.5 text-amber-400" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleCopyUpdatesBrief()}
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-bold transition-colors"
+                title="Copies Markdown text + rich HTML with inline screenshots (works in Docs/Notes & chat)"
+              >
+                {copiedBrief ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-amber-400" />
+                )}
+                <span>{copiedBrief ? 'Copied Updates!' : 'Copy Updates To Do'}</span>
+              </button>
+              {openScreenshotsList.length > 0 && (
+                <button
+                  type="button"
+                  disabled={copiedShotsState === 'working'}
+                  onClick={() => void handleCopyAllScreenshots()}
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/35 text-xs font-bold transition-colors disabled:opacity-50"
+                  title="Copies all open issue screenshots as a single labeled PNG image so ⌘V pastes them straight into chat"
+                >
+                  {copiedShotsState === 'done' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <ImageIcon className="w-3.5 h-3.5 text-cyan-300" />
+                  )}
+                  <span>
+                    {copiedShotsState === 'working'
+                      ? 'Building PNG...'
+                      : copiedShotsState === 'done'
+                      ? 'Copied Image!'
+                      : `Copy Screenshots (${openScreenshotsList.length})`}
+                  </span>
+                </button>
               )}
-              <span>{copiedBrief ? 'Copied Updates!' : 'Copy Updates To Do'}</span>
-            </button>
+            </div>
           )}
         </div>
 
@@ -1184,6 +1321,14 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                                   />
                                   <button
                                     type="button"
+                                    onClick={() => void handleCopySingleShot(shot)}
+                                    title="Copy screenshot as PNG to clipboard"
+                                    className="absolute bottom-0.5 left-0.5 px-1 py-0.5 rounded bg-slate-950/90 hover:bg-cyan-500 text-slate-100 hover:text-slate-950 text-[9px] font-extrabold opacity-0 group-hover:opacity-100 transition-opacity"
+                                  >
+                                    {copiedShotId === shot.id ? '✓' : 'Copy'}
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() =>
                                       updateSystemFlag(flag.id, {
                                         screenshots: (flag.screenshots || []).filter(
@@ -1665,6 +1810,18 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
           }}
         >
           <div className="flex items-center gap-2 self-end">
+            <button
+              type="button"
+              onClick={() => void handleCopySingleShot(lightboxShot)}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 text-xs font-bold"
+            >
+              {copiedShotId === lightboxShot.id ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedShotId === lightboxShot.id ? 'Copied PNG!' : 'Copy Image'}</span>
+            </button>
             <a
               href={lightboxShot.dataUrl}
               download={`legio_issue_${lightboxShot.addedAt.slice(0, 10)}.webp`}

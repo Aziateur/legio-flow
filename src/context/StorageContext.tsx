@@ -42,6 +42,7 @@ import {
   SystemFlagOccurrence,
   SystemFlagScreenshot,
   SystemFlagSeverity,
+  CustomShortcut,
   DailyEnergyCheck
 } from '../types/schema';
 import {
@@ -574,9 +575,12 @@ interface StorageContextType {
   allowanceItems: AllowanceItem[];
   playbookItems: PlaybookEntry[];
   systemFlags: SystemFlagEntry[];
+  customShortcuts: CustomShortcut[];
   todayDate: string;
   selectedDate: string;
   selectedWeekId: string;
+  selectedRoadmapId: string | null;
+  setSelectedRoadmapId: (planId: string | null) => void;
   activeTab: MainTab;
   planningSubTab: PlanningSubTab;
   reviewSubTab: ReviewSubTab;
@@ -787,6 +791,10 @@ interface StorageContextType {
   ) => void;
   deleteSystemFlag: (id: string) => void;
 
+  // Modular Custom Shortcuts
+  saveCustomShortcuts: (shortcuts: CustomShortcut[]) => void;
+  resetCustomShortcuts: () => void;
+
   // Data portability & local recovery safety net
   localSnapshots: LocalRecoverySnapshot[];
   restoreLocalSnapshot: (snapshotId: string) => boolean;
@@ -816,10 +824,23 @@ const STORAGE_KEYS = {
   ALLOWANCES: 'legio_allowances_v1',
   PLAYBOOK: 'legio_playbook_v1',
   SYSTEM_FLAGS: 'legio_system_flags_v1',
+  CUSTOM_SHORTCUTS: 'legio_custom_shortcuts_v1',
   SELECTED_DATE: 'legio_selected_date_v1',
   SYSTEM_LEVEL: 'legio_system_level_v3',
   ACTIVE_GWS_TIMER: 'legio_active_gws_timer_v1'
 };
+
+export const DEFAULT_CUSTOM_SHORTCUTS: CustomShortcut[] = [
+  { id: 'sc_swap', label: 'Flip Plan ⇄ Review', target: 'swap_plan_review', hotkey: 'alt+s', pinned: true },
+  { id: 'sc_daily_plan', label: 'Daily Plan', target: 'daily_plan', hotkey: 'alt+1', pinned: true },
+  { id: 'sc_daily_review', label: 'Daily Review', target: 'daily_review', hotkey: 'alt+2', pinned: true },
+  { id: 'sc_roadmaps', label: 'Roadmaps', target: 'roadmaps', hotkey: 'alt+4', pinned: true },
+  { id: 'sc_weekly_plan', label: 'Weekly Plan', target: 'weekly_plan', hotkey: 'alt+3', pinned: false },
+  { id: 'sc_checklist', label: 'Checklist', target: 'checklist', hotkey: 'alt+5', pinned: false },
+  { id: 'sc_dashboard', label: 'Dashboard', target: 'dashboard', hotkey: 'alt+6', pinned: false },
+  { id: 'sc_gws', label: 'Start GWS Sprint', target: 'quick_gws', hotkey: 'alt+g', pinned: false },
+  { id: 'sc_feels_off', label: 'App Feels Off', target: 'feels_off', hotkey: 'alt+shift+f', pinned: false }
+];
 
 const StorageContext = createContext<StorageContextType | undefined>(undefined);
 
@@ -1104,6 +1125,13 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return Array.isArray(raw) ? raw : [];
   });
 
+  const [customShortcuts, setCustomShortcuts] = useState<CustomShortcut[]>(() => {
+    const raw = readStorageSafe<CustomShortcut[] | null>(STORAGE_KEYS.CUSTOM_SHORTCUTS, null);
+    return Array.isArray(raw) ? raw : DEFAULT_CUSTOM_SHORTCUTS;
+  });
+
+  const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
+
   const [todayDate, setTodayDate] = useState<string>(() => getTodayDateString());
 
   // Preserve selectedDate across same-day reloads; jump to real today when a new day starts
@@ -1183,6 +1211,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const allowanceItemsRef = useRef(allowanceItems);
   const playbookItemsRef = useRef(playbookItems);
   const systemFlagsRef = useRef(systemFlags);
+  const customShortcutsRef = useRef(customShortcuts);
   const systemLevelRef = useRef(systemLevel);
   const todayDateRef = useRef(todayDate);
   const selectedDateRef = useRef(selectedDate);
@@ -1416,6 +1445,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setSystemFlags(next);
   };
 
+  const commitCustomShortcuts = (next: CustomShortcut[]) => {
+    customShortcutsRef.current = next;
+    writeStorageCoalesced(STORAGE_KEYS.CUSTOM_SHORTCUTS, next);
+    setCustomShortcuts(next);
+  };
+
   const commitSystemLevel = (lvl: SystemLevel) => {
     systemLevelRef.current = lvl;
     try {
@@ -1461,6 +1496,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       allowanceItems: allowanceItemsRef.current,
       playbookItems: playbookItemsRef.current,
       systemFlags: systemFlagsRef.current,
+      customShortcuts: customShortcutsRef.current,
       deletedIds: deletedIdsRef.current,
       systemLevel: systemLevelRef.current,
       clientUpdatedAt
@@ -1918,6 +1954,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (Array.isArray(parsed)) {
             systemFlagsRef.current = parsed;
             setSystemFlags(parsed);
+          }
+        } else if (e.key === STORAGE_KEYS.CUSTOM_SHORTCUTS) {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) {
+            customShortcutsRef.current = parsed;
+            setCustomShortcuts(parsed);
           }
         } else if (e.key === STORAGE_KEYS.CHECKLIST_CATEGORIES) {
           const parsed = JSON.parse(e.newValue);
@@ -4785,6 +4827,16 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     markLocalMutation();
   };
 
+  const saveCustomShortcuts = (shortcuts: CustomShortcut[]) => {
+    commitCustomShortcuts(shortcuts);
+    markLocalMutation();
+  };
+
+  const resetCustomShortcuts = () => {
+    commitCustomShortcuts(DEFAULT_CUSTOM_SHORTCUTS);
+    markLocalMutation();
+  };
+
   const saveChecklistItems = (items: ChecklistItem[]) => {
     const prevList = checklistItemsRef.current;
     const prevById = new Map(prevList.map(i => [i.id, i]));
@@ -4952,6 +5004,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       allowanceItems: allowanceItemsRef.current,
       playbookItems: playbookItemsRef.current,
       systemFlags: systemFlagsRef.current,
+      customShortcuts: customShortcutsRef.current,
       deletedIds: deletedIdsRef.current
     };
     return JSON.stringify(data, null, 2);
@@ -5056,6 +5109,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (Array.isArray(src.allowanceItems)) commitAllowanceItems(src.allowanceItems);
       if (Array.isArray(src.playbookItems)) commitPlaybookItems(src.playbookItems);
       if (Array.isArray(src.systemFlags)) commitSystemFlags(src.systemFlags);
+      if (Array.isArray(src.customShortcuts)) commitCustomShortcuts(src.customShortcuts);
       if (src.deletedIds && typeof src.deletedIds === 'object') {
         commitDeletedIds(src.deletedIds);
       }
@@ -5533,6 +5587,9 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       Array.isArray(state.playbookItems) && sliceDiffers(playbookItemsRef.current, state.playbookItems);
     const changedSystemFlags =
       Array.isArray(state.systemFlags) && sliceDiffers(systemFlagsRef.current, state.systemFlags);
+    const changedShortcuts =
+      Array.isArray(state.customShortcuts) &&
+      sliceDiffers(customShortcutsRef.current, state.customShortcuts);
     const changedDeleted =
       state.deletedIds &&
       typeof state.deletedIds === 'object' &&
@@ -5564,6 +5621,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       changedAllowances ||
       changedPlaybook ||
       changedSystemFlags ||
+      changedShortcuts ||
       changedDeleted ||
       changedLevel;
 
@@ -5614,6 +5672,7 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (changedAllowances) commitAllowanceItems(state.allowanceItems);
     if (changedPlaybook) commitPlaybookItems(state.playbookItems);
     if (changedSystemFlags) commitSystemFlags(state.systemFlags);
+    if (changedShortcuts) commitCustomShortcuts(state.customShortcuts);
     if (changedDeleted) commitDeletedIds(state.deletedIds);
     if (changedLevel) {
       if (state.systemLevel >= 1) rememberNormalLevel(state.systemLevel as SystemLevel);
@@ -6848,6 +6907,10 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       allowanceItems: mergedAllowanceItems,
       playbookItems: mergedPlaybookItems,
       systemFlags: mergedSystemFlags,
+      customShortcuts:
+        localIsNewer || !Array.isArray(cloudState?.customShortcuts)
+          ? local.customShortcuts
+          : cloudState.customShortcuts,
       deletedIds: mergedDeletedIds,
       systemLevel:
         localIsNewer || typeof cloudState?.systemLevel !== 'number'
@@ -7455,9 +7518,12 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       allowanceItems,
       playbookItems,
       systemFlags,
+      customShortcuts,
       todayDate,
       selectedDate,
       selectedWeekId,
+      selectedRoadmapId,
+      setSelectedRoadmapId,
       activeTab,
       planningSubTab,
       reviewSubTab,
@@ -7538,6 +7604,8 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updateSystemFlag,
       recordSystemFlagRecurrence,
       deleteSystemFlag,
+      saveCustomShortcuts,
+      resetCustomShortcuts,
       localSnapshots,
       restoreLocalSnapshot,
       exportData,
@@ -7565,9 +7633,11 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       allowanceItems,
       playbookItems,
       systemFlags,
+      customShortcuts,
       todayDate,
       selectedDate,
       selectedWeekId,
+      selectedRoadmapId,
       activeTab,
       planningSubTab,
       reviewSubTab,

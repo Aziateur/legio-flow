@@ -15,6 +15,9 @@ import {
   Flag,
   User,
   ArrowRight,
+  ArrowLeftRight,
+  Command,
+  Sliders,
   FileJson,
   BatteryLow
 } from 'lucide-react';
@@ -22,6 +25,12 @@ import { SupabaseSyncModal } from './SupabaseSyncModal';
 import { AuthModal } from './AuthModal';
 import { AdminModal } from './AdminModal';
 import { SystemFlagModal } from './SystemFlagModal';
+import {
+  ShortcutManagerModal,
+  formatHotkeyLabel,
+  matchesHotkeyEvent
+} from './ShortcutManagerModal';
+import { CustomShortcut, ShortcutTargetKind } from '../../types/schema';
 import { LEVEL_META, SYSTEM_LEVELS, getLevelCapabilities } from '../../lib/levelFeatures';
 import { loadGWSStudio, prefetchMainTab } from '../../lib/chunkPrefetch';
 
@@ -29,8 +38,13 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
   const { 
     activeTab, 
     setActiveTab, 
+    planningSubTab,
     setPlanningSubTab,
+    reviewSubTab,
     setReviewSubTab,
+    selectedRoadmapId,
+    setSelectedRoadmapId,
+    customShortcuts,
     setSelectedWeekId,
     todayDate,
     setSelectedDate,
@@ -61,6 +75,7 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showSystemFlagModal, setShowSystemFlagModal] = useState(false);
+  const [shortcutModalTab, setShortcutModalTab] = useState<'palette' | 'customize' | null>(null);
   const [importJsonText, setImportJsonText] = useState('');
   const [importFileName, setImportFileName] = useState('');
   const [importError, setImportError] = useState('');
@@ -79,16 +94,200 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
   );
   const hasDeeplyWrongFlag = openSystemFlags.some(f => f.severity === 'deeply_wrong');
 
-  useEffect(() => {
-    const onShortcut = (e: KeyboardEvent) => {
-      if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
+  const executeShortcut = (shortcut: { target: ShortcutTargetKind; roadmapPlanId?: string }) => {
+    setNotifDropdownOpen(false);
+    setLevelDropdownOpen(false);
+    setMobileMenuOpen(false);
+
+    const pairedPeriods = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'] as const;
+    type PairedPeriod = (typeof pairedPeriods)[number];
+    const isPaired = (v: string): v is PairedPeriod =>
+      (pairedPeriods as readonly string[]).includes(v);
+
+    switch (shortcut.target) {
+      case 'swap_plan_review': {
+        if (activeTab === 'planning') {
+          const targetPeriod: PairedPeriod = isPaired(planningSubTab) ? planningSubTab : 'daily';
+          setActiveTab('review');
+          setReviewSubTab(targetPeriod);
+        } else if (activeTab === 'review') {
+          const targetPeriod: PairedPeriod = isPaired(reviewSubTab) ? reviewSubTab : 'daily';
+          setActiveTab('planning');
+          setPlanningSubTab(targetPeriod);
+        } else {
+          setActiveTab('planning');
+          setPlanningSubTab('daily');
+        }
+        return;
+      }
+      case 'daily_plan':
+        setActiveTab('planning');
+        setPlanningSubTab('daily');
+        return;
+      case 'weekly_plan':
+        setActiveTab('planning');
+        setPlanningSubTab('weekly');
+        return;
+      case 'monthly_plan':
+        setActiveTab('planning');
+        setPlanningSubTab('monthly');
+        return;
+      case 'quarterly_plan':
+        setActiveTab('planning');
+        setPlanningSubTab('quarterly');
+        return;
+      case 'yearly_plan':
+        setActiveTab('planning');
+        setPlanningSubTab('yearly');
+        return;
+      case 'roadmaps':
+        setActiveTab('planning');
+        setPlanningSubTab('roadmaps');
+        return;
+      case 'roadmap_plan':
+        if (shortcut.roadmapPlanId) {
+          setSelectedRoadmapId(shortcut.roadmapPlanId);
+        }
+        setActiveTab('planning');
+        setPlanningSubTab('roadmaps');
+        return;
+      case 'daily_review':
+        setActiveTab('review');
+        setReviewSubTab('daily');
+        return;
+      case 'weekly_review':
+        setActiveTab('review');
+        setReviewSubTab('weekly');
+        return;
+      case 'monthly_review':
+        setActiveTab('review');
+        setReviewSubTab('monthly');
+        return;
+      case 'quarterly_review':
+        setActiveTab('review');
+        setReviewSubTab('quarterly');
+        return;
+      case 'yearly_review':
+        setActiveTab('review');
+        setReviewSubTab('yearly');
+        return;
+      case 'checklist':
+        setActiveTab('checklist');
+        return;
+      case 'dashboard':
+        setActiveTab('dashboard');
+        return;
+      case 'gws_studio':
+        setActiveTab('gws');
+        return;
+      case 'quick_gws':
+        onOpenQuickGWS();
+        return;
+      case 'feels_off':
         setShowSystemFlagModal(true);
+        return;
+    }
+  };
+
+  const isShortcutActive = (sc: CustomShortcut): boolean => {
+    switch (sc.target) {
+      case 'daily_plan':
+        return activeTab === 'planning' && planningSubTab === 'daily';
+      case 'weekly_plan':
+        return activeTab === 'planning' && planningSubTab === 'weekly';
+      case 'monthly_plan':
+        return activeTab === 'planning' && planningSubTab === 'monthly';
+      case 'quarterly_plan':
+        return activeTab === 'planning' && planningSubTab === 'quarterly';
+      case 'yearly_plan':
+        return activeTab === 'planning' && planningSubTab === 'yearly';
+      case 'roadmaps':
+        return activeTab === 'planning' && planningSubTab === 'roadmaps';
+      case 'roadmap_plan':
+        return (
+          activeTab === 'planning' &&
+          planningSubTab === 'roadmaps' &&
+          Boolean(sc.roadmapPlanId && selectedRoadmapId === sc.roadmapPlanId)
+        );
+      case 'daily_review':
+        return activeTab === 'review' && reviewSubTab === 'daily';
+      case 'weekly_review':
+        return activeTab === 'review' && reviewSubTab === 'weekly';
+      case 'monthly_review':
+        return activeTab === 'review' && reviewSubTab === 'monthly';
+      case 'quarterly_review':
+        return activeTab === 'review' && reviewSubTab === 'quarterly';
+      case 'yearly_review':
+        return activeTab === 'review' && reviewSubTab === 'yearly';
+      case 'checklist':
+        return activeTab === 'checklist';
+      case 'dashboard':
+        return activeTab === 'dashboard';
+      case 'gws_studio':
+        return activeTab === 'gws';
+      default:
+        return false;
+    }
+  };
+
+  const getDynamicShortcutLabel = (sc: CustomShortcut): string => {
+    if (sc.target !== 'swap_plan_review') return sc.label;
+    if (sc.label !== 'Flip Plan ⇄ Review') return sc.label;
+    const periodLabels: Record<string, string> = {
+      daily: 'Daily',
+      weekly: 'Weekly',
+      monthly: 'Monthly',
+      quarterly: 'Quarterly',
+      yearly: 'Yearly'
+    };
+    if (activeTab === 'planning' && periodLabels[planningSubTab]) {
+      return `${periodLabels[planningSubTab]} Review →`;
+    }
+    if (activeTab === 'review' && periodLabels[reviewSubTab]) {
+      return `← ${periodLabels[reviewSubTab]} Plan`;
+    }
+    return sc.label;
+  };
+
+  const pinnedShortcuts = customShortcuts.filter(sc => sc.pinned);
+
+  const executeShortcutRef = useRef(executeShortcut);
+  executeShortcutRef.current = executeShortcut;
+
+  useEffect(() => {
+    const onShortcutKeyDown = (e: KeyboardEvent) => {
+      // Cmd+K / Ctrl+K opens or closes the Quick-Jump Palette
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
+        e.preventDefault();
+        setShortcutModalTab(prev => (prev === 'palette' ? null : 'palette'));
+        return;
+      }
+
+      // While customizing/recording hotkeys, do not fire navigation shortcuts
+      if (shortcutModalTab === 'customize') return;
+
+      const targetEl = e.target as HTMLElement | null;
+      const isEditingText = Boolean(
+        targetEl &&
+          (targetEl.tagName === 'INPUT' ||
+            targetEl.tagName === 'TEXTAREA' ||
+            targetEl.tagName === 'SELECT' ||
+            targetEl.isContentEditable)
+      );
+
+      // While typing inside a text field, only honor Alt-based hotkeys so copy/paste/select-all remain untouched
+      if (isEditingText && !e.altKey) return;
+
+      const matched = customShortcuts.find(sc => matchesHotkeyEvent(e, sc.hotkey));
+      if (matched) {
+        e.preventDefault();
+        setShortcutModalTab(null);
+        executeShortcutRef.current(matched);
       }
     };
-    window.addEventListener('keydown', onShortcut);
-    return () => window.removeEventListener('keydown', onShortcut);
-  }, []);
+    window.addEventListener('keydown', onShortcutKeyDown);
+    return () => window.removeEventListener('keydown', onShortcutKeyDown);
+  }, [customShortcuts, shortcutModalTab]);
 
   useEffect(() => {
     if (!isGwsRunning) return;
@@ -416,6 +615,24 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                 </button>
               ) : null}
 
+              {/* Modular Quick-Jump & Shortcut Manager Button (⌘K) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifDropdownOpen(false);
+                  setLevelDropdownOpen(false);
+                  setShortcutModalTab('palette');
+                }}
+                title="Quick Jump & Modular Shortcuts (⌘K / Ctrl+K)"
+                className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-800/70 hover:bg-slate-800 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 text-xs font-bold transition-colors whitespace-nowrap"
+              >
+                <Command className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                <span className="hidden xl:inline">Jump</span>
+                <kbd className="px-1 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] font-mono text-slate-400 leading-none">
+                  ⌘K
+                </kbd>
+              </button>
+
               {/* System Signal Flag Button (Capture what feels off in LEGIO itself + exact time & context) */}
               <button
                 type="button"
@@ -602,6 +819,14 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
             <div className="flex lg:hidden items-center space-x-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setShortcutModalTab('palette')}
+                className="p-1.5 rounded-lg bg-slate-800 text-amber-400 border border-slate-700/80"
+                title="Quick Jump & Shortcuts (⌘K)"
+              >
+                <Command className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowSystemFlagModal(true)}
                 className={`relative flex items-center space-x-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border ${
                   hasDeeplyWrongFlag
@@ -782,6 +1007,58 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
         )}
       </header>
 
+      {/* Modular Pinned Quick-Shortcuts Bar (rendered only when at least 1 shortcut is pinned) */}
+      {pinnedShortcuts.length > 0 && (
+        <div className="w-full bg-slate-950/90 border-b border-slate-800/80">
+          <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 py-0.5">
+              {pinnedShortcuts.map(sc => {
+                const active = isShortcutActive(sc);
+                const isSwap = sc.target === 'swap_plan_review';
+                const label = getDynamicShortcutLabel(sc);
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => executeShortcut(sc)}
+                    title={
+                      sc.hotkey
+                        ? `${label} (${formatHotkeyLabel(sc.hotkey)})`
+                        : label
+                    }
+                    className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap shrink-0 border ${
+                      active
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        : isSwap
+                        ? 'bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border-cyan-500/35'
+                        : 'bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-slate-100 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    {isSwap && <ArrowLeftRight className="w-3 h-3 shrink-0" />}
+                    <span>{label}</span>
+                    {sc.hotkey && (
+                      <kbd className="hidden sm:inline-block px-1 py-0.5 rounded bg-slate-950/80 border border-slate-800 text-[9px] font-mono text-slate-400 leading-none">
+                        {formatHotkeyLabel(sc.hotkey)}
+                      </kbd>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShortcutModalTab('customize')}
+              title="Customize pinned shortcuts & keyboard hotkeys"
+              className="flex items-center space-x-1 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-amber-300 hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sliders className="w-3 h-3" />
+              <span className="hidden sm:inline">Customize</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Admin Console Modal */}
       {isAdmin && (
         <AdminModal
@@ -915,6 +1192,12 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
       <SystemFlagModal
         isOpen={showSystemFlagModal}
         onClose={() => setShowSystemFlagModal(false)}
+      />
+      <ShortcutManagerModal
+        isOpen={shortcutModalTab !== null}
+        initialTab={shortcutModalTab || 'palette'}
+        onClose={() => setShortcutModalTab(null)}
+        onExecute={executeShortcut}
       />
     </>
   );

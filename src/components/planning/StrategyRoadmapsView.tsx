@@ -56,7 +56,13 @@ import {
   Zap,
   Ban,
   Archive,
-  CornerDownRight
+  CornerDownRight,
+  MoreHorizontal,
+  ArrowLeft,
+  CalendarPlus,
+  FolderInput,
+  History,
+  SlidersHorizontal
 } from 'lucide-react';
 
 const POSSIBLE_BOARD_ID = '__possible_roadmaps__';
@@ -229,7 +235,9 @@ export const StrategyRoadmapsView: React.FC = () => {
     saveMonthlyPlan,
     getQuarterlyPlan,
     saveQuarterlyPlan,
-    setPlanningSubTab
+    setPlanningSubTab,
+    selectedRoadmapId,
+    setSelectedRoadmapId
   } = useStorage();
 
   const activePlans = sortStrategyPlansByPriority(strategyPlans.filter(isActiveStrategyPlan));
@@ -238,8 +246,11 @@ export const StrategyRoadmapsView: React.FC = () => {
   const shelvedPlans = possiblePlans.filter(p => p.status === 'not_pursuing');
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>(() => {
-    const firstActive = sortStrategyPlansByPriority(strategyPlans.filter(isActiveStrategyPlan))[0];
-    if (firstActive) return firstActive.id;
+    const active = sortStrategyPlansByPriority(strategyPlans.filter(isActiveStrategyPlan));
+    if (selectedRoadmapId && active.some(p => p.id === selectedRoadmapId)) {
+      return selectedRoadmapId;
+    }
+    if (active[0]) return active[0].id;
     if (strategyPlans.some(isPossibleStrategyPlan)) return POSSIBLE_BOARD_ID;
     return '';
   });
@@ -272,6 +283,57 @@ export const StrategyRoadmapsView: React.FC = () => {
   const [pivotTag, setPivotTag] = useState<ParkReasonTag>('reality_shift');
   const [pivotNote, setPivotNote] = useState('');
   const [pivotPauseStatus, setPivotPauseStatus] = useState(false);
+
+  // Unified popover menu state (only one dropdown/action menu open at a time)
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [calendarSubmenuOpen, setCalendarSubmenuOpen] = useState(false);
+  const [moveSubmenuOpen, setMoveSubmenuOpen] = useState(false);
+
+  const closeMenus = () => {
+    setOpenMenuId(null);
+    setCalendarSubmenuOpen(false);
+    setMoveSubmenuOpen(false);
+  };
+
+  const toggleMenu = (menuId: string) => {
+    setOpenMenuId(prev => {
+      const next = prev === menuId ? null : menuId;
+      setCalendarSubmenuOpen(false);
+      setMoveSubmenuOpen(false);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[data-roadmap-menu]')) return;
+      closeMenus();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeMenus();
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenuId]);
+
+  // Honor external Roadmap jumps (from Quick-Jump Palette / Pinned Shortcuts)
+  useEffect(() => {
+    if (selectedRoadmapId && activePlans.some(p => p.id === selectedRoadmapId)) {
+      setSelectedPlanId(selectedRoadmapId);
+    }
+  }, [selectedRoadmapId]);
+
+  const selectActivePlan = (planId: string) => {
+    setSelectedPlanId(planId);
+    setSelectedRoadmapId(planId);
+    closeMenus();
+  };
 
   const isViewingPossibleBoard = selectedPlanId === POSSIBLE_BOARD_ID;
 
@@ -306,7 +368,7 @@ export const StrategyRoadmapsView: React.FC = () => {
   const handleCreatePlan = () => {
     const newPlan = createNewPlanTemplate(activePlans.length);
     saveStrategyPlan(newPlan);
-    setSelectedPlanId(newPlan.id);
+    selectActivePlan(newPlan.id);
   };
 
   const handleOpenPossibleBoard = (focusInput = false, presetStatus?: 'possible' | 'not_pursuing') => {
@@ -370,7 +432,7 @@ export const StrategyRoadmapsView: React.FC = () => {
       updatedAt: now
     };
     saveStrategyPlan(promoted);
-    setSelectedPlanId(promoted.id);
+    selectActivePlan(promoted.id);
     setPullNotice(`Promoted "${promoted.title || 'Untitled Roadmap'}" to Active Roadmaps`);
     setTimeout(() => setPullNotice(null), 2800);
   };
@@ -473,7 +535,7 @@ export const StrategyRoadmapsView: React.FC = () => {
       }))
     };
     saveStrategyPlan(copy);
-    setSelectedPlanId(copy.id);
+    selectActivePlan(copy.id);
   };
 
   const handleDeletePlan = () => {
@@ -1346,6 +1408,143 @@ export const StrategyRoadmapsView: React.FC = () => {
     setTimeout(() => setCopiedMarkdown(false), 2200);
   };
 
+  // Reusable inline "Send to calendar plan…" panel inside step / branch-item / sub-step ⋯ menus
+  const renderCalendarSendPanel = (
+    itemText: string,
+    links: {
+      strategyPlanId?: string;
+      strategyStageId?: string;
+      strategyGoalId?: string;
+      sourceLabel?: string;
+      completed?: boolean;
+    },
+    inWeek: boolean,
+    inMonth: boolean,
+    inQuarter: boolean
+  ) => {
+    const assignedWeeklyGoals =
+      activeWeeklyPlan && activePlan
+        ? getWeeklyGoalsAssignedToRoadmap(
+            activeWeeklyPlan,
+            activePlan.id,
+            links.strategyStageId || getActiveStageForPlan(activePlan)?.stage.id
+          )
+        : [];
+    const targetKey = activeWeeklyPlan && activePlan ? `${activeWeeklyPlan.id}:${activePlan.id}` : '';
+    const selectedGoalVal =
+      targetKey &&
+      pullTargetGoalByWeekPlan[targetKey] &&
+      (pullTargetGoalByWeekPlan[targetKey] === '__new__' ||
+        assignedWeeklyGoals.some(wg => wg.id === pullTargetGoalByWeekPlan[targetKey]))
+        ? pullTargetGoalByWeekPlan[targetKey]
+        : assignedWeeklyGoals[0]?.id || '__new__';
+
+    return (
+      <div className="mx-1.5 my-1 p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+        {activeWeeklyPlan && sortedWeeklyPlans.length > 0 && (
+          <div className="space-y-1.5">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Target Week
+            </label>
+            <select
+              value={activeWeeklyPlan.id}
+              onChange={e => setPullTargetWeekId(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-xs font-bold text-amber-300 focus:outline-none cursor-pointer"
+            >
+              {sortedWeeklyPlans.map(wp => (
+                <option key={wp.id} value={wp.id} className="bg-slate-950 text-slate-200">
+                  Week {wp.weekNumber} ({wp.startDate.slice(5)})
+                </option>
+              ))}
+            </select>
+            {assignedWeeklyGoals.length > 0 && targetKey && (
+              <select
+                value={selectedGoalVal}
+                onChange={e =>
+                  setPullTargetGoalByWeekPlan(prev => ({
+                    ...prev,
+                    [targetKey]: e.target.value
+                  }))
+                }
+                className="w-full bg-slate-900 border border-amber-500/30 rounded-lg px-2 py-1.5 text-[11px] font-bold text-amber-200 focus:outline-none cursor-pointer"
+                title="Choose which Weekly Goal receives this item"
+              >
+                {assignedWeeklyGoals.map(wg => (
+                  <option key={wg.id} value={wg.id} className="bg-slate-950 text-slate-200">
+                    Inside: {wg.text || 'Untitled weekly goal'}
+                  </option>
+                ))}
+                <option value="__new__" className="bg-slate-950 text-slate-400">
+                  + New standalone weekly goal
+                </option>
+              </select>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-1">
+          {activeWeeklyPlan && (
+            <button
+              type="button"
+              onClick={() => {
+                handlePullGoalToWeek(itemText, links);
+                closeMenus();
+              }}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                inWeek
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
+                  : 'bg-amber-500/12 text-amber-300 border-amber-500/30 hover:bg-amber-500/22'
+              }`}
+            >
+              <span>
+                {inWeek
+                  ? `Open Week ${activeWeeklyPlan.weekNumber}`
+                  : `Send to Week ${activeWeeklyPlan.weekNumber}`}
+              </span>
+              <span className="text-[10px] opacity-80">{inWeek ? '✓ Added' : '→'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              handlePullGoalToMonth(itemText, links);
+              closeMenus();
+            }}
+            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+              inMonth
+                ? 'bg-purple-500/20 text-purple-200 border-purple-500/40 hover:bg-purple-500/30'
+                : 'bg-slate-900 text-purple-300 border-slate-800 hover:border-purple-500/35 hover:bg-purple-500/10'
+            }`}
+          >
+            <span>
+              {inMonth ? `Open Month (${activeMonthKey})` : `Send to Month (${activeMonthKey})`}
+            </span>
+            <span className="text-[10px] opacity-80">{inMonth ? '✓ Added' : '→'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              handlePullGoalToQuarter(itemText, links);
+              closeMenus();
+            }}
+            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+              inQuarter
+                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40 hover:bg-cyan-500/30'
+                : 'bg-slate-900 text-cyan-300 border-slate-800 hover:border-cyan-500/35 hover:bg-cyan-500/10'
+            }`}
+          >
+            <span>
+              {inQuarter
+                ? `Open Quarter (${activeQuarterKey})`
+                : `Send to Quarter (${activeQuarterKey})`}
+            </span>
+            <span className="text-[10px] opacity-80">{inQuarter ? '✓ Added' : '→'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const allCollapsed =
     activePlan !== null &&
     activePlan.stages.length > 0 &&
@@ -1544,289 +1743,275 @@ export const StrategyRoadmapsView: React.FC = () => {
     );
   };
 
-  return (
-    <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 py-2">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  const activePlanProgress = activePlan ? getPlanProgress(activePlan) : null;
 
-        {/* LEFT SIDEBAR: ACTIVE ROADMAPS + POSSIBLE ROADMAPS */}
-        <aside className="lg:col-span-3 space-y-3 lg:sticky lg:top-20">
-          {/* ACTIVE ROADMAPS CARD */}
-          <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 shadow-xl space-y-3">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
-              <div className="flex items-center space-x-2">
-                <BookOpen className="w-4 h-4 text-amber-400" />
-                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-100">
-                  Active Roadmaps ({activePlans.length})
-                </h2>
-              </div>
+  return (
+    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-3 space-y-5">
+
+      {/* COMPACT TOP PROJECT BAR: Active Project Dropdown + Possible & Shelved Button + Plan ⋯ Menu */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 bg-slate-900/90 border border-slate-800 rounded-2xl p-2.5 sm:px-3.5 shadow-lg">
+        {/* Left: Active Project Switcher Dropdown OR Back to Active Plan */}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {isViewingPossibleBoard ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (activePlans[0]) {
+                  selectActivePlan(activePlans[0].id);
+                } else {
+                  handleCreatePlan();
+                }
+              }}
+              className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-extrabold transition-colors whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{activePlans.length > 0 ? 'Back to Active Project' : 'Create First Active Project'}</span>
+            </button>
+          ) : (
+            <div className="relative min-w-0 max-w-full sm:max-w-md" data-roadmap-menu>
               <button
                 type="button"
-                onClick={handleCreatePlan}
-                className="flex items-center space-x-1 px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold shadow-sm transition-colors"
+                onClick={() => toggleMenu('project-switcher')}
+                className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800/90 border border-slate-700/80 hover:border-amber-500/45 text-left transition-all"
+                title="Switch active project or create a new one"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>New Plan</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <BookOpen className="w-4 h-4 text-amber-400 shrink-0" />
+                  {activePlan ? (
+                    <>
+                      {activePlan.priority && (
+                        <span
+                          className={`shrink-0 font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${STRATEGY_PRIORITY_META[activePlan.priority].badgeCls}`}
+                        >
+                          {STRATEGY_PRIORITY_META[activePlan.priority].code}
+                        </span>
+                      )}
+                      <span className="text-sm font-extrabold text-slate-100 truncate">
+                        {activePlan.title || 'Untitled Project'}
+                      </span>
+                      {activePlanProgress && activePlanProgress.total > 0 && (
+                        <span className="shrink-0 font-mono text-[11px] font-bold text-slate-400">
+                          {activePlanProgress.done}/{activePlanProgress.total}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-sm font-bold text-slate-400">No Active Projects</span>
+                  )}
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                    openMenuId === 'project-switcher' ? 'rotate-180 text-amber-400' : ''
+                  }`}
+                />
               </button>
-            </div>
 
-            {activePlans.length === 0 ? (
-              <div className="p-4 rounded-2xl border border-dashed border-slate-800 text-center space-y-2">
-                <p className="text-xs text-slate-400">No active roadmaps yet.</p>
-                <button
-                  type="button"
-                  onClick={handleCreatePlan}
-                  className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-bold"
-                >
-                  Create Active Plan
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {activePlans.map(plan => {
-                  const isSelected = !isViewingPossibleBoard && activePlan?.id === plan.id;
-                  const prog = getPlanProgress(plan);
-                  const paperCount = countPlanPaperItems(plan);
-                  const outcomeLine = (plan.targetOutcome ?? plan.description ?? '').trim();
+              {openMenuId === 'project-switcher' && (
+                <div className="absolute left-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-slate-900 border border-slate-700 rounded-2xl p-2 shadow-2xl z-50 space-y-1.5">
+                  <div className="px-2.5 py-1 flex items-center justify-between">
+                    <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
+                      Active Projects ({activePlans.length})
+                    </span>
+                  </div>
 
-                  return (
-                    <button
-                      key={plan.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedPlanId(plan.id);
-                      }}
-                      className={`w-full text-left p-3.5 rounded-2xl border transition-all space-y-2 ${
-                        isSelected
-                          ? 'bg-amber-500/10 border-amber-500/40 shadow-md shadow-amber-500/5'
-                          : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {plan.priority && (
-                            <span
-                              className={`shrink-0 font-mono text-[9px] font-extrabold px-1.5 py-0.5 rounded border ${STRATEGY_PRIORITY_META[plan.priority].badgeCls}`}
-                              title={`${STRATEGY_PRIORITY_META[plan.priority].code} · ${STRATEGY_PRIORITY_META[plan.priority].label}`}
-                            >
-                              {STRATEGY_PRIORITY_META[plan.priority].code}
-                            </span>
-                          )}
-                          <span
-                            className={`text-sm font-extrabold truncate ${
-                              isSelected ? 'text-amber-300' : 'text-slate-100'
+                  {activePlans.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-slate-950/80 border border-dashed border-slate-800 text-center text-xs text-slate-400">
+                      No active projects yet.
+                    </div>
+                  ) : (
+                    <div className="max-h-72 overflow-y-auto space-y-1 pr-0.5">
+                      {activePlans.map(plan => {
+                        const isSelected = activePlan?.id === plan.id;
+                        const prog = getPlanProgress(plan);
+                        const paperCount = countPlanPaperItems(plan);
+                        const outcomeLine = (plan.targetOutcome ?? plan.description ?? '').trim();
+                        return (
+                          <button
+                            key={plan.id}
+                            type="button"
+                            onClick={() => selectActivePlan(plan.id)}
+                            className={`w-full text-left p-2.5 rounded-xl border transition-all space-y-1.5 ${
+                              isSelected
+                                ? 'bg-amber-500/12 border-amber-500/45'
+                                : 'bg-slate-950/70 border-slate-800/90 hover:border-slate-700 hover:bg-slate-800/60'
                             }`}
                           >
-                            {plan.title || 'Untitled Plan'}
-                          </span>
-                        </div>
-                        <span
-                          className={`shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                            prog.total > 0 && prog.done === prog.total
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                              : 'bg-slate-900 text-slate-400 border-slate-800'
-                          }`}
-                        >
-                          {prog.total > 0 ? `${prog.done}/${prog.total}` : `${plan.stages.length} sec`}
-                        </span>
-                      </div>
-
-                      <div className="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
-                        {plan.status === 'paused' && (
-                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px] font-extrabold uppercase">
-                            Paused
-                          </span>
-                        )}
-                        {paperCount > 0 && (
-                          <span className="shrink-0 inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 text-[9px] font-extrabold">
-                            <PenTool className="w-2.5 h-2.5" />
-                            <span>{paperCount}</span>
-                          </span>
-                        )}
-                        <span className="truncate">
-                          {outcomeLine ? (
-                            <span className="text-slate-300">{outcomeLine}</span>
-                          ) : (
-                            <span className="text-slate-500 italic">No target outcome set</span>
-                          )}
-                        </span>
-                      </div>
-
-                      <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300"
-                          style={{ width: `${prog.pct}%` }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {activePlan && !isViewingPossibleBoard && (
-              <div className="pt-2 border-t border-slate-800/80 grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleCopyMarkdown}
-                  className="flex items-center justify-center space-x-1 py-1.5 px-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[11px] font-bold transition-colors"
-                  title="Copy full written plan as Markdown"
-                >
-                  {copiedMarkdown ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <FileText className="w-3.5 h-3.5 text-amber-400" />
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {plan.priority && (
+                                  <span
+                                    className={`shrink-0 font-mono text-[9px] font-extrabold px-1.5 py-0.5 rounded border ${STRATEGY_PRIORITY_META[plan.priority].badgeCls}`}
+                                  >
+                                    {STRATEGY_PRIORITY_META[plan.priority].code}
+                                  </span>
+                                )}
+                                <span
+                                  className={`text-xs sm:text-sm font-extrabold truncate ${
+                                    isSelected ? 'text-amber-300' : 'text-slate-100'
+                                  }`}
+                                >
+                                  {plan.title || 'Untitled Project'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {paperCount > 0 && (
+                                  <span className="inline-flex items-center space-x-0.5 px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30 text-[9px] font-extrabold">
+                                    <PenTool className="w-2.5 h-2.5" />
+                                    <span>{paperCount}</span>
+                                  </span>
+                                )}
+                                <span className="font-mono text-[10px] font-bold text-slate-400">
+                                  {prog.total > 0 ? `${prog.done}/${prog.total}` : `${plan.stages.length} sec`}
+                                </span>
+                              </div>
+                            </div>
+                            {outcomeLine && (
+                              <div className="text-[11px] text-slate-400 truncate">{outcomeLine}</div>
+                            )}
+                            <div className="h-1 w-full rounded-full bg-slate-900 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400"
+                                style={{ width: `${prog.pct}%` }}
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                  <span>{copiedMarkdown ? 'Copied!' : 'Copy Text'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDuplicatePlan}
-                  className="flex items-center justify-center space-x-1 py-1.5 px-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[11px] font-bold transition-colors"
-                  title="Duplicate plan"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Duplicate</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDemoteActivePlan('possible')}
-                  className="col-span-2 flex items-center justify-center space-x-1 py-1.5 px-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/25 text-[11px] font-bold transition-colors"
-                  title="Move this roadmap out of Active into Possible Roadmaps (all stages are safely kept)"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>Move to Possible List</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeletePlan}
-                  className="col-span-2 flex items-center justify-center space-x-1 py-1.5 px-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 text-[11px] font-bold transition-colors"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete Plan</span>
-                </button>
-              </div>
-            )}
-          </div>
 
-          {/* POSSIBLE ROADMAPS SIDEBAR CARD */}
-          <div
-            className={`bg-slate-900/90 border rounded-3xl p-4 shadow-xl space-y-3 transition-colors ${
-              isViewingPossibleBoard ? 'border-cyan-500/50 ring-1 ring-cyan-500/20' : 'border-slate-800'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
-              <button
-                type="button"
-                onClick={() => handleOpenPossibleBoard(false)}
-                className="flex items-center space-x-2 text-left group min-w-0"
-              >
-                <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-100 group-hover:text-cyan-300 transition-colors truncate">
-                  Possible ({possiblePlans.length})
-                </h2>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleOpenPossibleBoard(true)}
-                className="flex items-center space-x-1 px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-[11px] font-extrabold transition-colors shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
-              <span className="px-2 py-0.5 rounded-lg bg-cyan-500/10 text-cyan-300 border border-cyan-500/25">
-                {promotablePlans.length} Can Promote
-              </span>
-              <span className="px-2 py-0.5 rounded-lg bg-slate-950 text-slate-400 border border-slate-800">
-                {shelvedPlans.length} Won&apos;t Activate
-              </span>
-            </div>
-
-            {possiblePlans.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => handleOpenPossibleBoard(true)}
-                className="w-full p-3 rounded-2xl border border-dashed border-slate-800 hover:border-cyan-500/35 text-center space-y-1 transition-colors"
-              >
-                <p className="text-[11px] text-slate-400">
-                  Capture possible &amp; parked roadmaps with activation parameters.
-                </p>
-                <span className="inline-block text-[11px] font-bold text-cyan-400">
-                  Open Possible List →
-                </span>
-              </button>
-            ) : (
-              <div className="space-y-1.5">
-                {possiblePlans.map(plan => {
-                  const isPromotable = plan.status === 'possible';
-                  return (
+                  <div className="pt-1.5 border-t border-slate-800">
                     <button
-                      key={plan.id}
                       type="button"
-                      onClick={() => handleJumpToPossibleCard(plan.id)}
-                      className={`w-full text-left p-2.5 rounded-xl border transition-all space-y-1 ${
-                        isViewingPossibleBoard && highlightedPossibleId === plan.id
-                          ? 'bg-cyan-500/15 border-cyan-500/45'
-                          : 'bg-slate-950/70 border-slate-800/90 hover:border-slate-700'
-                      }`}
+                      onClick={handleCreatePlan}
+                      className="w-full flex items-center justify-center space-x-1.5 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition-colors"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center space-x-1.5 min-w-0">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              isPromotable ? 'bg-cyan-400' : 'bg-slate-500'
-                            }`}
-                          />
-                          {plan.priority && (
-                            <span
-                              className={`shrink-0 font-mono text-[9px] font-extrabold px-1 py-0.5 rounded border ${STRATEGY_PRIORITY_META[plan.priority].badgeCls}`}
-                            >
-                              {STRATEGY_PRIORITY_META[plan.priority].code}
-                            </span>
-                          )}
-                          <span className="text-xs font-bold text-slate-200 truncate">
-                            {plan.title || 'Untitled Roadmap'}
-                          </span>
-                        </span>
-                        <span
-                          className={`shrink-0 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
-                            isPromotable
-                              ? 'bg-cyan-500/15 text-cyan-300'
-                              : 'bg-slate-900 text-slate-500'
-                          }`}
-                        >
-                          {isPromotable ? 'Promote' : "Won't"}
-                        </span>
-                      </div>
-                      {plan.activationCondition?.trim() && (
-                        <div className="flex items-center space-x-1 text-[10px] text-amber-300/80 truncate">
-                          <Zap className="w-2.5 h-2.5 shrink-0" />
-                          <span className="truncate">{plan.activationCondition}</span>
-                        </div>
-                      )}
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>New Active Project</span>
                     </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => handleOpenPossibleBoard(false)}
-                  className={`w-full py-1.5 px-2 rounded-xl text-[11px] font-bold border transition-colors ${
-                    isViewingPossibleBoard
-                      ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
-                      : 'bg-slate-950 hover:bg-slate-800 text-cyan-300 border-slate-800'
-                  }`}
-                >
-                  {isViewingPossibleBoard ? 'Viewing Possible List' : 'Manage All Possible →'}
-                </button>
-              </div>
-            )}
-          </div>
-        </aside>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
-        {/* RIGHT MAIN AREA: POSSIBLE ROADMAPS BOARD OR ACTIVE WRITTEN STAGE-GATE DOCUMENT */}
-        <section className="lg:col-span-9 space-y-5">
+        {/* Right: Non-Launched Projects Button (closed by default) + Active Plan ⋯ Menu */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              closeMenus();
+              if (isViewingPossibleBoard && activePlans[0]) {
+                selectActivePlan(activePlans[0].id);
+              } else {
+                handleOpenPossibleBoard(false);
+              }
+            }}
+            className={`inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap ${
+              isViewingPossibleBoard
+                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/45'
+                : 'bg-slate-950 hover:bg-slate-800 text-cyan-300 border-slate-800 hover:border-cyan-500/35'
+            }`}
+            title="View & manage non-launched projects (Can Promote & Shelved)"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>Possible &amp; Shelved</span>
+            <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/15 text-cyan-200 font-mono text-[10px] font-extrabold">
+              {possiblePlans.length}
+            </span>
+          </button>
+
+          {activePlan && !isViewingPossibleBoard && (
+            <div className="relative" data-roadmap-menu>
+              <button
+                type="button"
+                onClick={() => toggleMenu('plan-menu')}
+                title="Project options (Copy, Duplicate, Revision, Move to Possible, Delete)"
+                className={`inline-flex items-center space-x-1 px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                  openMenuId === 'plan-menu'
+                    ? 'bg-slate-800 text-amber-300 border-amber-500/40'
+                    : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
+                }`}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+                <span className="hidden sm:inline">Plan</span>
+              </button>
+
+              {openMenuId === 'plan-menu' && (
+                <div className="absolute right-0 mt-2 w-60 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCopyMarkdown();
+                      closeMenus();
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                  >
+                    {copiedMarkdown ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    <span>{copiedMarkdown ? 'Copied Markdown!' : 'Copy Plan as Markdown'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDuplicatePlan();
+                      closeMenus();
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Duplicate Project</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPivotPauseStatus(activePlan.status === 'paused');
+                      setShowPivotDrawer(v => !v);
+                      closeMenus();
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                  >
+                    <History className="w-3.5 h-3.5 text-amber-400" />
+                    <span>
+                      {activePlan.status === 'paused' ? 'Paused · Log Revision' : 'Log Revision / Pivot'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDemoteActivePlan('possible');
+                      closeMenus();
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-cyan-300 hover:bg-cyan-500/10 transition-colors"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>Move to Possible &amp; Shelved</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMenus();
+                      handleDeletePlan();
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Project</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* MAIN FULL-WIDTH READING CANVAS: POSSIBLE ROADMAPS BOARD OR ACTIVE LIVING ROADMAP */}
+      <section className="space-y-5">
           {isViewingPossibleBoard ? (
             <div className="space-y-5">
               {/* Possible Roadmaps Header */}
@@ -2180,86 +2365,18 @@ export const StrategyRoadmapsView: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {activeWeeklyPlan && sortedWeeklyPlans.length > 0 && (() => {
-                      const activeStageInfo = getActiveStageForPlan(activePlan);
-                      const assignedWeeklyGoals = getWeeklyGoalsAssignedToRoadmap(
-                        activeWeeklyPlan,
-                        activePlan.id,
-                        activeStageInfo?.stage.id
-                      );
-                      const targetKey = `${activeWeeklyPlan.id}:${activePlan.id}`;
-                      const selectedGoalVal =
-                        pullTargetGoalByWeekPlan[targetKey] &&
-                        (pullTargetGoalByWeekPlan[targetKey] === '__new__' ||
-                          assignedWeeklyGoals.some(wg => wg.id === pullTargetGoalByWeekPlan[targetKey]))
-                          ? pullTargetGoalByWeekPlan[targetKey]
-                          : assignedWeeklyGoals[0]?.id || '__new__';
-
-                      return (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <div className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs">
-                            <ArrowDownToLine className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                            <span className="text-[11px] text-slate-500 hidden sm:inline">Pull to:</span>
-                            <select
-                              value={activeWeeklyPlan.id}
-                              onChange={e => setPullTargetWeekId(e.target.value)}
-                              className="bg-transparent text-amber-300 font-bold text-xs focus:outline-none cursor-pointer"
-                              title="Choose which Weekly Plan receives pulled items"
-                            >
-                              {sortedWeeklyPlans.map(wp => (
-                                <option key={wp.id} value={wp.id} className="bg-slate-950 text-slate-200">
-                                  Week {wp.weekNumber} ({wp.startDate.slice(5)})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          {assignedWeeklyGoals.length > 0 && (
-                            <div
-                              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs"
-                              title="Pulled proximal goals automatically land inside this assigned Weekly Goal as sub-goals"
-                            >
-                              <span className="text-[11px] font-bold text-amber-400 shrink-0">↳ Goal:</span>
-                              <select
-                                value={selectedGoalVal}
-                                onChange={e =>
-                                  setPullTargetGoalByWeekPlan(prev => ({
-                                    ...prev,
-                                    [targetKey]: e.target.value
-                                  }))
-                                }
-                                className="bg-transparent text-amber-200 font-bold text-xs focus:outline-none cursor-pointer max-w-[190px]"
-                              >
-                                {assignedWeeklyGoals.map(wg => (
-                                  <option key={wg.id} value={wg.id} className="bg-slate-950 text-slate-200">
-                                    {wg.text || 'Untitled weekly goal'}
-                                  </option>
-                                ))}
-                                <option value="__new__" className="bg-slate-950 text-slate-400">
-                                  + New standalone goal
-                                </option>
-                              </select>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPivotPauseStatus(activePlan.status === 'paused');
-                        setShowPivotDrawer(v => !v);
-                      }}
-                      className={`px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
-                        activePlan.status === 'paused'
-                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                          : showPivotDrawer
-                          ? 'bg-slate-800 text-amber-300 border-amber-500/40'
-                          : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
-                      }`}
-                      title="Log a plan revision, pivot, or pause with a 1-line reason"
-                    >
-                      {activePlan.status === 'paused' ? 'Paused · Revisions' : 'Log Revision / Pivot'}
-                    </button>
+                    {activePlan.status === 'paused' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPivotPauseStatus(true);
+                          setShowPivotDrawer(v => !v);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-bold"
+                      >
+                        Paused
+                      </button>
+                    )}
                     <div className="inline-flex items-center space-x-1">
                       <ReadAloudButton
                         getText={buildActivePlanSpeechText}
@@ -2268,13 +2385,15 @@ export const StrategyRoadmapsView: React.FC = () => {
                       />
                       <VoiceLangToggle />
                     </div>
-                    <button
-                      type="button"
-                      onClick={toggleCollapseAll}
-                      className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-xs font-bold transition-colors"
-                    >
-                      {allCollapsed ? 'Expand All' : 'Collapse All'}
-                    </button>
+                    {activePlan.stages.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={toggleCollapseAll}
+                        className="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-xs font-bold transition-colors"
+                      >
+                        {allCollapsed ? 'Expand All' : 'Collapse All'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2391,6 +2510,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                     )}
                   </div>
                 )}
+                {activePlan.stages.length > 1 && (
                 <div className="flex items-center gap-2 overflow-x-auto pt-3 border-t border-slate-800/80 pb-1">
                   {activePlan.stages.map((stage) => {
                     const mode = resolveSectionMode(stage);
@@ -2438,6 +2558,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                     );
                   })}
                 </div>
+                )}
               </div>
 
               {/* Must Brainstorm / Break Down on Paper Queue (auto-shown when any step/branch/section is flagged for paper) */}
@@ -2598,7 +2719,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                     <article
                       id={`strategy_stage_${stage.id}`}
                       key={stage.id}
-                      className={`rounded-3xl border shadow-xl overflow-hidden transition-all ${
+                      className={`rounded-3xl border shadow-xl overflow-visible transition-all ${
                         allDone
                           ? 'bg-slate-900/85 border-emerald-500/30'
                           : mode === 'notes'
@@ -2609,10 +2730,10 @@ export const StrategyRoadmapsView: React.FC = () => {
                       }`}
                     >
                       {/* Section Header */}
-                      <div className="p-4 sm:p-5 bg-slate-950/70 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="p-4 sm:p-5 bg-slate-950/70 rounded-t-3xl border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                         <div className="flex-1 min-w-0 space-y-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            {/* 1-Click Mode Switcher: Unordered Actions ⇄ Chronological Steps ⇄ Paper Notes */}
+                            {/* Plain-English Mode Switcher: Actions ⇄ Steps (1 → 2 → 3) ⇄ Brainstorm on Paper */}
                             <div
                               className="inline-flex items-center p-0.5 rounded-xl bg-slate-900 border border-slate-800"
                               title="Switch section format as your plan becomes clearer"
@@ -2621,19 +2742,19 @@ export const StrategyRoadmapsView: React.FC = () => {
                                 [
                                   {
                                     id: 'actions' as const,
-                                    label: 'Unordered Actions',
+                                    label: 'Actions',
                                     icon: List,
                                     activeCls: 'bg-amber-500/20 text-amber-300 border-amber-500/35'
                                   },
                                   {
                                     id: 'steps' as const,
-                                    label: 'Chronological Steps',
+                                    label: 'Steps (1 → 2 → 3)',
                                     icon: ListOrdered,
                                     activeCls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
                                   },
                                   {
                                     id: 'notes' as const,
-                                    label: 'Needs Paper',
+                                    label: 'Brainstorm on Paper',
                                     icon: PenTool,
                                     activeCls: 'bg-violet-500/20 text-violet-200 border-violet-500/45'
                                   }
@@ -2675,47 +2796,15 @@ export const StrategyRoadmapsView: React.FC = () => {
                           />
                         </div>
 
-                        {/* Section Controls */}
+                        {/* Clean Section Controls: Collapse Chevron + ONE ⋯ Section Menu */}
                         <div className="flex items-center space-x-1.5 self-end lg:self-center shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenDetailsStageIds(prev => ({ ...prev, [stage.id]: !detailsOpen }))
-                            }
-                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
-                              detailsOpen || legacyFieldsCount > 0
-                                ? 'bg-slate-900 text-amber-300 border-amber-500/30 hover:bg-slate-800'
-                                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800'
-                            }`}
-                            title="Optional extra details (done criterion, boundaries, notes)"
-                          >
-                            {legacyFieldsCount > 0 ? `Details (${legacyFieldsCount})` : 'Details'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleMoveStage(idx, -1)}
-                            disabled={idx === 0}
-                            title="Move section up"
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 disabled:opacity-30"
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleMoveStage(idx, 1)}
-                            disabled={idx === activePlan.stages.length - 1}
-                            title="Move section down"
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 disabled:opacity-30"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
                           <button
                             type="button"
                             onClick={() =>
                               setCollapsedStageIds(prev => ({ ...prev, [stage.id]: !isCollapsed }))
                             }
                             title={isCollapsed ? 'Expand section' : 'Collapse section'}
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800"
+                            className="p-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 transition-colors"
                           >
                             {isCollapsed ? (
                               <ChevronDown className="w-4 h-4" />
@@ -2723,14 +2812,80 @@ export const StrategyRoadmapsView: React.FC = () => {
                               <ChevronUp className="w-4 h-4" />
                             )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStage(stage.id)}
-                            title="Delete section"
-                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 border border-slate-800"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+
+                          <div className="relative" data-roadmap-menu>
+                            <button
+                              type="button"
+                              onClick={() => toggleMenu(`section:${stage.id}`)}
+                              title="Section options"
+                              className={`p-1.5 rounded-xl border transition-colors ${
+                                openMenuId === `section:${stage.id}`
+                                  ? 'bg-slate-800 text-amber-300 border-amber-500/40'
+                                  : 'bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border-slate-800'
+                              }`}
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
+
+                            {openMenuId === `section:${stage.id}` && (
+                              <div className="absolute right-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenDetailsStageIds(prev => ({ ...prev, [stage.id]: !detailsOpen }));
+                                    closeMenus();
+                                  }}
+                                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                >
+                                  <span className="flex items-center space-x-2">
+                                    <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                                    <span>{detailsOpen ? 'Hide Optional Details' : 'Optional Details'}</span>
+                                  </span>
+                                  {legacyFieldsCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px]">
+                                      {legacyFieldsCount}
+                                    </span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => {
+                                    handleMoveStage(idx, -1);
+                                    closeMenus();
+                                  }}
+                                  className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-35 transition-colors"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5 text-slate-400" />
+                                  <span>Move section up</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === activePlan.stages.length - 1}
+                                  onClick={() => {
+                                    handleMoveStage(idx, 1);
+                                    closeMenus();
+                                  }}
+                                  className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-35 transition-colors"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5 text-slate-400" />
+                                  <span>Move section down</span>
+                                </button>
+                                <div className="my-1 border-t border-slate-800" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeMenus();
+                                    handleDeleteStage(stage.id);
+                                  }}
+                                  className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete section</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -2955,258 +3110,301 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                   ? `Step #${gIdx + 1}...`
                                                   : 'Action...'
                                               }
-                                              className={`flex-1 min-w-[150px] bg-transparent text-xs sm:text-sm focus:outline-none ${
+                                              className={`flex-1 min-w-[160px] bg-transparent text-sm sm:text-[15px] leading-snug focus:outline-none ${
                                                 goal.completed
                                                   ? 'line-through text-slate-500'
                                                   : 'text-slate-100 font-medium'
                                               }`}
                                             />
 
-                                            {/* Inline Flagged-for-Paper badge when flagged */}
-                                            {goal.needsPaper && (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setOpenPaperNoteIds(prev => ({
-                                                    ...prev,
-                                                    [goal.id]: !prev[goal.id]
-                                                  }))
-                                                }
-                                                title="Flagged to break down on paper — click to add/edit what feels wrong"
-                                                className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/45 text-[10px] font-extrabold shrink-0 hover:bg-violet-500/30 transition-colors"
-                                              >
-                                                <PenTool className="w-2.5 h-2.5" />
-                                                <span>Break down on paper</span>
-                                              </button>
-                                            )}
-
-                                            {/* Inline Dropdown Summary Pill */}
-                                            {hasBranches ? (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setCollapsedGoalIds(prev => ({
-                                                    ...prev,
-                                                    [goal.id]: !isGoalCollapsed
-                                                  }))
-                                                }
-                                                className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors shrink-0 ${
-                                                  allBranchesDone
-                                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                                                    : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
-                                                }`}
-                                                title="Toggle parallel branches dropdown"
-                                              >
-                                                <GitBranch className="w-3 h-3" />
-                                                <span>
-                                                  {branches.length} parallel
-                                                  {totalBranchItems > 0
-                                                    ? ` · ${doneBranchItems}/${totalBranchItems}`
-                                                    : ''}
-                                                </span>
-                                              </button>
-                                            ) : subs.length > 0 ? (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setCollapsedGoalIds(prev => ({
-                                                    ...prev,
-                                                    [goal.id]: !isGoalCollapsed
-                                                  }))
-                                                }
-                                                className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors shrink-0 ${
-                                                  doneSubs === subs.length
-                                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                                                    : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
-                                                }`}
-                                                title="Toggle sub-steps dropdown"
-                                              >
-                                                <span>
-                                                  {doneSubs}/{subs.length} sub
-                                                </span>
-                                              </button>
-                                            ) : null}
-
-                                            <div className="flex flex-wrap items-center gap-1 shrink-0">
-                                              {/* 1-Click Flag this step to break down on paper */}
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  if (!goal.needsPaper) {
-                                                    setOpenPaperNoteIds(prev => ({ ...prev, [goal.id]: true }));
-                                                  }
-                                                  toggleGoalPaperFlag(stage.id, goal.id);
-                                                }}
-                                                title={
-                                                  goal.needsPaper
-                                                    ? 'Clear paper breakdown flag'
-                                                    : 'Flag this step — feels wrong, break down on paper'
-                                                }
-                                                className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold transition-colors ${
-                                                  goal.needsPaper
-                                                    ? 'bg-violet-500/20 text-violet-200 border-violet-400/50'
-                                                    : 'bg-slate-900 text-violet-300/80 border-slate-800 hover:text-violet-200 hover:border-violet-500/45 hover:bg-violet-500/10'
-                                                }`}
-                                              >
-                                                <Flag className="w-2.5 h-2.5" />
-                                                <span>{goal.needsPaper ? 'Flagged' : 'Flag'}</span>
-                                              </button>
-
-                                              {/* Reorder arrows (subtle until hover) */}
-                                              <div className="inline-flex items-center opacity-50 group-hover/row:opacity-100 transition-opacity">
+                                            {/* Active Status Pills ONLY when set (keeps every row calm & readable) */}
+                                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                              {goal.needsPaper && (
                                                 <button
                                                   type="button"
-                                                  onClick={() => handleMoveGoalInStage(stage.id, gIdx, -1)}
-                                                  disabled={gIdx === 0}
-                                                  title="Move up"
-                                                  className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                                >
-                                                  <ArrowUp className="w-3 h-3" />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() => handleMoveGoalInStage(stage.id, gIdx, 1)}
-                                                  disabled={gIdx === stage.proximalGoals.length - 1}
-                                                  title="Move down"
-                                                  className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                                >
-                                                  <ArrowDown className="w-3 h-3" />
-                                                </button>
-                                              </div>
-
-                                              {/* Break down into simple sub-steps (when not using parallel branches) */}
-                                              {!hasBranches && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    setCollapsedGoalIds(prev => ({ ...prev, [goal.id]: false }));
-                                                    setOpenSubDraftKey(prev => ({
+                                                  onClick={() =>
+                                                    setOpenPaperNoteIds(prev => ({
                                                       ...prev,
-                                                      [subKey]: !prev[subKey]
-                                                    }));
-                                                  }}
-                                                  title="Break this down into simple sub-actions / sub-steps"
-                                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                    showSubInput || subs.length > 0
-                                                      ? 'bg-slate-800 text-slate-200 border-slate-700'
-                                                      : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
-                                                  }`}
+                                                      [goal.id]: !prev[goal.id]
+                                                    }))
+                                                  }
+                                                  title="Flagged for paper breakdown — click to add/edit note"
+                                                  className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-violet-500/20 text-violet-200 border border-violet-400/45 text-[11px] font-bold hover:bg-violet-500/30 transition-colors"
                                                 >
-                                                  + Sub{subs.length > 0 ? ` (${subs.length})` : ''}
+                                                  <PenTool className="w-3 h-3" />
+                                                  <span>Paper</span>
                                                 </button>
                                               )}
 
-                                              {/* Fork into Parallel Branches (only in Chronological Steps mode, or if already branched) */}
-                                              {(mode === 'steps' || hasBranches) && (
+                                              {hasBranches ? (
                                                 <button
                                                   type="button"
-                                                  onClick={() => handleAddBranchToGoal(stage.id, goal.id)}
-                                                  title={
-                                                    hasBranches
-                                                      ? 'Add another parallel branch to this step'
-                                                      : 'Run parallel branches inside this step that converge at the next step'
+                                                  onClick={() =>
+                                                    setCollapsedGoalIds(prev => ({
+                                                      ...prev,
+                                                      [goal.id]: !isGoalCollapsed
+                                                    }))
                                                   }
-                                                  className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
-                                                    hasBranches
-                                                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35 hover:bg-cyan-500/25'
-                                                      : 'bg-slate-900 text-cyan-400/90 border-slate-800 hover:border-cyan-500/40 hover:text-cyan-300'
+                                                  className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                                                    allBranchesDone
+                                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                                      : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
                                                   }`}
+                                                  title="Toggle parallel branches dropdown"
                                                 >
-                                                  <GitBranch className="w-2.5 h-2.5" />
-                                                  <span>{hasBranches ? '+ Branch' : '+ Parallel'}</span>
+                                                  <GitBranch className="w-3 h-3" />
+                                                  <span>
+                                                    {branches.length} branches
+                                                    {totalBranchItems > 0
+                                                      ? ` · ${doneBranchItems}/${totalBranchItems}`
+                                                      : ''}
+                                                  </span>
                                                 </button>
-                                              )}
-
-                                              {/* Move to another section when 2+ sections exist */}
-                                              {otherSections.length > 0 && (
-                                                <select
-                                                  value=""
-                                                  onChange={e => {
-                                                    if (e.target.value) {
-                                                      handleMoveGoalToSection(stage.id, goal.id, e.target.value);
-                                                    }
-                                                  }}
-                                                  title="Move item to another section (e.g. from Action Cluster to Chronological Steps)"
-                                                  className="rounded-md bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[78px] opacity-65 group-hover/row:opacity-100 transition-opacity"
-                                                >
-                                                  <option value="">Move →</option>
-                                                  {otherSections.map(os => (
-                                                    <option key={os.id} value={os.id} className="bg-slate-950 text-slate-200">
-                                                      {os.title}
-                                                    </option>
-                                                  ))}
-                                                </select>
-                                              )}
-
-                                              {/* Unified Segmented Pull to Calendar Pill (Quarter | Month | Week) */}
-                                              <div
-                                                className="inline-flex items-center rounded-md border border-slate-800 bg-slate-900 overflow-hidden divide-x divide-slate-800"
-                                                title="Pull this item into your Quarter, Month, or Week plan"
-                                              >
+                                              ) : subs.length > 0 ? (
                                                 <button
                                                   type="button"
-                                                  onClick={() => handlePullGoalToQuarter(goal.text, goalLinks)}
-                                                  title={
-                                                    inQuarter
-                                                      ? `In ${activeQuarterKey} — open Quarterly Plan`
-                                                      : `Pull into ${activeQuarterKey} Quarterly Plan`
+                                                  onClick={() =>
+                                                    setCollapsedGoalIds(prev => ({
+                                                      ...prev,
+                                                      [goal.id]: !isGoalCollapsed
+                                                    }))
                                                   }
-                                                  className={`px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
-                                                    inQuarter
-                                                      ? 'bg-cyan-500/20 text-cyan-300'
-                                                      : 'text-cyan-400/80 hover:bg-slate-800 hover:text-cyan-300'
+                                                  className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                                                    doneSubs === subs.length
+                                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
                                                   }`}
+                                                  title="Toggle sub-steps dropdown"
                                                 >
-                                                  {inQuarter ? `✓${activeQuarterKey.slice(5)}` : activeQuarterKey.slice(5)}
+                                                  <span>
+                                                    {doneSubs}/{subs.length} sub
+                                                  </span>
                                                 </button>
+                                              ) : null}
+
+                                              {inWeek && activeWeeklyPlan && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handlePullGoalToWeek(goal.text, goalLinks)}
+                                                  title={`Scheduled in Week ${activeWeeklyPlan.weekNumber} — click to open`}
+                                                  className="px-2 py-0.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[11px] font-bold transition-colors"
+                                                >
+                                                  ✓ W{activeWeeklyPlan.weekNumber}
+                                                </button>
+                                              )}
+                                              {inMonth && (
                                                 <button
                                                   type="button"
                                                   onClick={() => handlePullGoalToMonth(goal.text, goalLinks)}
-                                                  title={
-                                                    inMonth
-                                                      ? `In ${activeMonthKey} — open Monthly Plan`
-                                                      : `Pull into ${activeMonthKey} Monthly Plan`
-                                                  }
-                                                  className={`px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
-                                                    inMonth
-                                                      ? 'bg-purple-500/20 text-purple-300'
-                                                      : 'text-purple-400/80 hover:bg-slate-800 hover:text-purple-300'
+                                                  title={`Scheduled in ${activeMonthKey} — click to open`}
+                                                  className="px-2 py-0.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/35 text-[11px] font-bold transition-colors"
+                                                >
+                                                  ✓ Mo
+                                                </button>
+                                              )}
+                                              {inQuarter && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handlePullGoalToQuarter(goal.text, goalLinks)}
+                                                  title={`Scheduled in ${activeQuarterKey} — click to open`}
+                                                  className="px-2 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-[11px] font-bold transition-colors"
+                                                >
+                                                  ✓ {activeQuarterKey.slice(5)}
+                                                </button>
+                                              )}
+
+                                              {/* ONE Plain-English ⋯ Action Menu */}
+                                              <div className="relative" data-roadmap-menu>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => toggleMenu(`step:${goal.id}`)}
+                                                  title="Step actions (Sub-steps, Parallel branches, Flag for paper, Send to calendar, Move, Delete)"
+                                                  className={`p-1.5 rounded-lg border transition-colors ${
+                                                    openMenuId === `step:${goal.id}`
+                                                      ? 'bg-slate-800 text-amber-300 border-amber-500/40'
+                                                      : 'bg-slate-900/70 hover:bg-slate-800 text-slate-400 hover:text-slate-100 border-slate-800/80'
                                                   }`}
                                                 >
-                                                  {inMonth ? '✓Mo' : 'Mo'}
+                                                  <MoreHorizontal className="w-4 h-4" />
                                                 </button>
-                                                {activeWeeklyPlan && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handlePullGoalToWeek(goal.text, goalLinks)}
-                                                    title={
-                                                      inWeek
-                                                        ? `In Week ${activeWeeklyPlan.weekNumber} — open Weekly Plan`
-                                                        : `Pull into Week ${activeWeeklyPlan.weekNumber}`
-                                                    }
-                                                    className={`px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
-                                                      inWeek
-                                                        ? 'bg-emerald-500/20 text-emerald-300'
-                                                        : 'text-amber-300/90 hover:bg-slate-800 hover:text-amber-200'
-                                                    }`}
-                                                  >
-                                                    {inWeek ? `✓W${activeWeeklyPlan.weekNumber}` : `W${activeWeeklyPlan.weekNumber}`}
-                                                  </button>
+
+                                                {openMenuId === `step:${goal.id}` && (
+                                                  <div className="absolute right-0 mt-1.5 w-64 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                                                    {!hasBranches && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          setCollapsedGoalIds(prev => ({ ...prev, [goal.id]: false }));
+                                                          setOpenSubDraftKey(prev => ({
+                                                            ...prev,
+                                                            [subKey]: true
+                                                          }));
+                                                          closeMenus();
+                                                        }}
+                                                        className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                                      >
+                                                        <Plus className="w-3.5 h-3.5 text-amber-400" />
+                                                        <span>Add sub-steps</span>
+                                                      </button>
+                                                    )}
+
+                                                    {(mode === 'steps' || hasBranches) && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          handleAddBranchToGoal(stage.id, goal.id);
+                                                          closeMenus();
+                                                        }}
+                                                        className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-cyan-300 hover:bg-cyan-500/10 transition-colors"
+                                                      >
+                                                        <GitBranch className="w-3.5 h-3.5" />
+                                                        <span>
+                                                          {hasBranches
+                                                            ? 'Add another parallel branch'
+                                                            : 'Split into parallel branches'}
+                                                        </span>
+                                                      </button>
+                                                    )}
+
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        if (!goal.needsPaper) {
+                                                          setOpenPaperNoteIds(prev => ({ ...prev, [goal.id]: true }));
+                                                        }
+                                                        toggleGoalPaperFlag(stage.id, goal.id);
+                                                        closeMenus();
+                                                      }}
+                                                      className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-violet-300 hover:bg-violet-500/10 transition-colors"
+                                                    >
+                                                      <PenTool className="w-3.5 h-3.5" />
+                                                      <span>
+                                                        {goal.needsPaper
+                                                          ? 'Clear paper flag'
+                                                          : 'Flag for paper breakdown'}
+                                                      </span>
+                                                    </button>
+
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setCalendarSubmenuOpen(v => !v);
+                                                        setMoveSubmenuOpen(false);
+                                                      }}
+                                                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                                                        calendarSubmenuOpen
+                                                          ? 'bg-amber-500/15 text-amber-300'
+                                                          : 'text-amber-300 hover:bg-slate-800'
+                                                      }`}
+                                                    >
+                                                      <span className="flex items-center space-x-2.5">
+                                                        <CalendarPlus className="w-3.5 h-3.5" />
+                                                        <span>Send to calendar plan…</span>
+                                                      </span>
+                                                      <ChevronDown
+                                                        className={`w-3.5 h-3.5 transition-transform ${
+                                                          calendarSubmenuOpen ? 'rotate-180' : ''
+                                                        }`}
+                                                      />
+                                                    </button>
+
+                                                    {calendarSubmenuOpen &&
+                                                      renderCalendarSendPanel(
+                                                        goal.text,
+                                                        goalLinks,
+                                                        inWeek,
+                                                        inMonth,
+                                                        inQuarter
+                                                      )}
+
+                                                    {otherSections.length > 0 && (
+                                                      <>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => {
+                                                            setMoveSubmenuOpen(v => !v);
+                                                            setCalendarSubmenuOpen(false);
+                                                          }}
+                                                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                                                            moveSubmenuOpen
+                                                              ? 'bg-slate-800 text-slate-100'
+                                                              : 'text-slate-200 hover:bg-slate-800'
+                                                          }`}
+                                                        >
+                                                          <span className="flex items-center space-x-2.5">
+                                                            <FolderInput className="w-3.5 h-3.5 text-slate-400" />
+                                                            <span>Move to another section…</span>
+                                                          </span>
+                                                          <ChevronDown
+                                                            className={`w-3.5 h-3.5 transition-transform ${
+                                                              moveSubmenuOpen ? 'rotate-180' : ''
+                                                            }`}
+                                                          />
+                                                        </button>
+                                                        {moveSubmenuOpen && (
+                                                          <div className="mx-1.5 my-1 p-1.5 rounded-xl bg-slate-950 border border-slate-800 space-y-0.5">
+                                                            {otherSections.map(os => (
+                                                              <button
+                                                                key={os.id}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                  handleMoveGoalToSection(stage.id, goal.id, os.id);
+                                                                  closeMenus();
+                                                                }}
+                                                                className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-amber-300 truncate transition-colors"
+                                                              >
+                                                                → {os.title || 'Untitled section'}
+                                                              </button>
+                                                            ))}
+                                                          </div>
+                                                        )}
+                                                      </>
+                                                    )}
+
+                                                    <div className="my-1 border-t border-slate-800" />
+                                                    <div className="grid grid-cols-2 gap-1 px-1">
+                                                      <button
+                                                        type="button"
+                                                        disabled={gIdx === 0}
+                                                        onClick={() => {
+                                                          handleMoveGoalInStage(stage.id, gIdx, -1);
+                                                          closeMenus();
+                                                        }}
+                                                        className="flex items-center justify-center space-x-1 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-[11px] font-bold disabled:opacity-30 transition-colors"
+                                                      >
+                                                        <ArrowUp className="w-3 h-3" />
+                                                        <span>Move up</span>
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        disabled={gIdx === stage.proximalGoals.length - 1}
+                                                        onClick={() => {
+                                                          handleMoveGoalInStage(stage.id, gIdx, 1);
+                                                          closeMenus();
+                                                        }}
+                                                        className="flex items-center justify-center space-x-1 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-[11px] font-bold disabled:opacity-30 transition-colors"
+                                                      >
+                                                        <ArrowDown className="w-3 h-3" />
+                                                        <span>Move down</span>
+                                                      </button>
+                                                    </div>
+
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        updateStage(stage.id, {
+                                                          proximalGoals: stage.proximalGoals.filter(g => g.id !== goal.id)
+                                                        });
+                                                        closeMenus();
+                                                      }}
+                                                      className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                                    >
+                                                      <Trash2 className="w-3.5 h-3.5" />
+                                                      <span>Delete</span>
+                                                    </button>
+                                                  </div>
                                                 )}
                                               </div>
-
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  updateStage(stage.id, {
-                                                    proximalGoals: stage.proximalGoals.filter(g => g.id !== goal.id)
-                                                  })
-                                                }
-                                                title="Remove item"
-                                                className="p-1 rounded text-slate-500 hover:text-rose-400 opacity-50 group-hover/row:opacity-100 transition-all"
-                                              >
-                                                <Trash2 className="w-3.5 h-3.5" />
-                                              </button>
                                             </div>
                                           </div>
 
@@ -3298,10 +3496,10 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                   return (
                                                     <div
                                                       key={branch.id}
-                                                      className={`rounded-xl border border-slate-800 border-l-4 ${accent.border} bg-slate-900/80 overflow-hidden`}
+                                                      className={`rounded-xl border border-slate-800 border-l-4 ${accent.border} bg-slate-900/80 overflow-visible`}
                                                     >
-                                                      {/* Branch Dropdown Header */}
-                                                      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-900/95">
+                                                      {/* Clean Branch Dropdown Header */}
+                                                      <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-900/95 rounded-t-xl">
                                                         <button
                                                           type="button"
                                                           onClick={() =>
@@ -3343,7 +3541,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                             })
                                                           }
                                                           placeholder="Branch name (e.g. Enhancing onboarding, Classifying reactions)..."
-                                                          className="flex-1 min-w-[140px] bg-transparent text-xs font-bold text-slate-100 placeholder-slate-600 focus:outline-none focus:bg-slate-950/70 rounded px-1.5 py-0.5"
+                                                          className="flex-1 min-w-[140px] bg-transparent text-xs sm:text-sm font-bold text-slate-100 placeholder-slate-600 focus:outline-none focus:bg-slate-950/70 rounded px-1.5 py-0.5"
                                                         />
 
                                                         {branch.needsPaper && (
@@ -3355,7 +3553,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                                 [branch.id]: !prev[branch.id]
                                                               }))
                                                             }
-                                                            title="Flagged to break down on paper — click to add/edit note"
+                                                            title="Flagged for paper — click to add/edit note"
                                                             className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md bg-violet-500/20 text-violet-200 border border-violet-400/45 text-[10px] font-extrabold shrink-0 hover:bg-violet-500/30"
                                                           >
                                                             <PenTool className="w-2.5 h-2.5" />
@@ -3373,91 +3571,105 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                           {brDone}/{brItems.length}
                                                         </span>
 
-                                                        {/* Per-Branch Mode Toggle: Steps ⇄ Actions */}
-                                                        <button
-                                                          type="button"
-                                                          onClick={() =>
-                                                            handleUpdateBranch(stage.id, goal.id, branch.id, {
-                                                              mode: brMode === 'steps' ? 'actions' : 'steps'
-                                                            })
-                                                          }
-                                                          title="Toggle this branch between chronological sub-steps (1→2→3) and unordered actions"
-                                                          className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md border text-[10px] font-bold shrink-0 transition-colors ${
-                                                            brMode === 'steps'
-                                                              ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
-                                                              : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
-                                                          }`}
-                                                        >
-                                                          {brMode === 'steps' ? (
-                                                            <ListOrdered className="w-2.5 h-2.5" />
-                                                          ) : (
-                                                            <List className="w-2.5 h-2.5" />
-                                                          )}
-                                                          <span>{brMode === 'steps' ? 'Steps' : 'Actions'}</span>
-                                                        </button>
-
-                                                        <div className="flex items-center gap-0.5 shrink-0">
+                                                        {/* ONE Plain-English Branch ⋯ Menu */}
+                                                        <div className="relative shrink-0" data-roadmap-menu>
                                                           <button
                                                             type="button"
-                                                            onClick={() => {
-                                                              if (!branch.needsPaper) {
-                                                                setOpenPaperNoteIds(prev => ({
-                                                                  ...prev,
-                                                                  [branch.id]: true
-                                                                }));
-                                                              }
-                                                              toggleBranchPaperFlag(
-                                                                stage.id,
-                                                                goal.id,
-                                                                branch.id
-                                                              );
-                                                            }}
-                                                            title={
-                                                              branch.needsPaper
-                                                                ? 'Clear paper breakdown flag on this branch'
-                                                                : 'Flag this branch — feels wrong, break down on paper'
-                                                            }
-                                                            className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold transition-colors ${
-                                                              branch.needsPaper
-                                                                ? 'bg-violet-500/20 text-violet-200 border-violet-400/45'
-                                                                : 'bg-slate-950/70 text-violet-300/80 border-slate-800 hover:text-violet-200 hover:border-violet-500/40'
+                                                            onClick={() => toggleMenu(`branch:${branch.id}`)}
+                                                            title="Branch options"
+                                                            className={`p-1 rounded-lg border transition-colors ${
+                                                              openMenuId === `branch:${branch.id}`
+                                                                ? 'bg-slate-800 text-amber-300 border-amber-500/40'
+                                                                : 'bg-slate-950/70 hover:bg-slate-800 text-slate-400 hover:text-slate-100 border-slate-800'
                                                             }`}
                                                           >
-                                                            <Flag className="w-2.5 h-2.5" />
-                                                            <span>{branch.needsPaper ? 'Flagged' : 'Flag'}</span>
+                                                            <MoreHorizontal className="w-3.5 h-3.5" />
                                                           </button>
-                                                          <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                              handleMoveBranch(stage.id, goal.id, bIdx, -1)
-                                                            }
-                                                            disabled={bIdx === 0}
-                                                            title="Move branch up"
-                                                            className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                                          >
-                                                            <ArrowUp className="w-3 h-3" />
-                                                          </button>
-                                                          <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                              handleMoveBranch(stage.id, goal.id, bIdx, 1)
-                                                            }
-                                                            disabled={bIdx === branches.length - 1}
-                                                            title="Move branch down"
-                                                            className="p-1 rounded text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                                          >
-                                                            <ArrowDown className="w-3 h-3" />
-                                                          </button>
-                                                          <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                              handleDeleteBranch(stage.id, goal.id, branch.id)
-                                                            }
-                                                            title="Delete branch"
-                                                            className="p-1 rounded text-slate-500 hover:text-rose-400"
-                                                          >
-                                                            <Trash2 className="w-3 h-3" />
-                                                          </button>
+
+                                                          {openMenuId === `branch:${branch.id}` && (
+                                                            <div className="absolute right-0 mt-1.5 w-56 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                                                              <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                  handleUpdateBranch(stage.id, goal.id, branch.id, {
+                                                                    mode: brMode === 'steps' ? 'actions' : 'steps'
+                                                                  });
+                                                                  closeMenus();
+                                                                }}
+                                                                className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                                              >
+                                                                {brMode === 'steps' ? (
+                                                                  <List className="w-3.5 h-3.5 text-amber-400" />
+                                                                ) : (
+                                                                  <ListOrdered className="w-3.5 h-3.5 text-cyan-400" />
+                                                                )}
+                                                                <span>
+                                                                  {brMode === 'steps'
+                                                                    ? 'Switch to Actions (unordered)'
+                                                                    : 'Switch to Steps (1 → 2 → 3)'}
+                                                                </span>
+                                                              </button>
+                                                              <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                  if (!branch.needsPaper) {
+                                                                    setOpenPaperNoteIds(prev => ({
+                                                                      ...prev,
+                                                                      [branch.id]: true
+                                                                    }));
+                                                                  }
+                                                                  toggleBranchPaperFlag(stage.id, goal.id, branch.id);
+                                                                  closeMenus();
+                                                                }}
+                                                                className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-violet-300 hover:bg-violet-500/10 transition-colors"
+                                                              >
+                                                                <PenTool className="w-3.5 h-3.5" />
+                                                                <span>
+                                                                  {branch.needsPaper
+                                                                    ? 'Clear paper flag'
+                                                                    : 'Flag branch for paper'}
+                                                                </span>
+                                                              </button>
+                                                              <div className="my-1 border-t border-slate-800" />
+                                                              <div className="grid grid-cols-2 gap-1 px-1">
+                                                                <button
+                                                                  type="button"
+                                                                  disabled={bIdx === 0}
+                                                                  onClick={() => {
+                                                                    handleMoveBranch(stage.id, goal.id, bIdx, -1);
+                                                                    closeMenus();
+                                                                  }}
+                                                                  className="flex items-center justify-center space-x-1 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-[11px] font-bold disabled:opacity-30"
+                                                                >
+                                                                  <ArrowUp className="w-3 h-3" />
+                                                                  <span>Up</span>
+                                                                </button>
+                                                                <button
+                                                                  type="button"
+                                                                  disabled={bIdx === branches.length - 1}
+                                                                  onClick={() => {
+                                                                    handleMoveBranch(stage.id, goal.id, bIdx, 1);
+                                                                    closeMenus();
+                                                                  }}
+                                                                  className="flex items-center justify-center space-x-1 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-[11px] font-bold disabled:opacity-30"
+                                                                >
+                                                                  <ArrowDown className="w-3 h-3" />
+                                                                  <span>Down</span>
+                                                                </button>
+                                                              </div>
+                                                              <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                  handleDeleteBranch(stage.id, goal.id, branch.id);
+                                                                  closeMenus();
+                                                                }}
+                                                                className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                                              >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                                <span>Delete branch</span>
+                                                              </button>
+                                                            </div>
+                                                          )}
                                                         </div>
                                                       </div>
 
@@ -3610,7 +3822,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                                         }
                                                                       )
                                                                     }
-                                                                    className={`flex-1 min-w-[130px] bg-transparent text-xs focus:outline-none ${
+                                                                    className={`flex-1 min-w-[130px] bg-transparent text-xs sm:text-sm focus:outline-none ${
                                                                       bItem.completed
                                                                         ? 'line-through text-slate-500'
                                                                         : 'text-slate-200'
@@ -3618,168 +3830,212 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                                   />
 
                                                                   <div className="flex flex-wrap items-center gap-1 shrink-0">
-                                                                    <button
-                                                                      type="button"
-                                                                      onClick={() =>
-                                                                        toggleBranchItemPaperFlag(
-                                                                          stage.id,
-                                                                          goal.id,
-                                                                          branch.id,
-                                                                          bItem.id
-                                                                        )
-                                                                      }
-                                                                      title={
-                                                                        bItem.needsPaper
-                                                                          ? 'Clear paper breakdown flag'
-                                                                          : 'Flag this sub-step — feels wrong, break down on paper'
-                                                                      }
-                                                                      className={`p-0.5 rounded transition-colors ${
-                                                                        bItem.needsPaper
-                                                                          ? 'bg-violet-500/25 text-violet-200'
-                                                                          : 'text-slate-500 hover:text-violet-300'
-                                                                      }`}
-                                                                    >
-                                                                      <Flag className="w-3 h-3" />
-                                                                    </button>
-                                                                    <button
-                                                                      type="button"
-                                                                      onClick={() =>
-                                                                        handleMoveBranchItem(
-                                                                          stage.id,
-                                                                          goal.id,
-                                                                          branch.id,
-                                                                          biIdx,
-                                                                          -1
-                                                                        )
-                                                                      }
-                                                                      disabled={biIdx === 0}
-                                                                      title="Move up"
-                                                                      className="p-0.5 text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                                                    >
-                                                                      <ArrowUp className="w-3 h-3" />
-                                                                    </button>
-                                                                    <button
-                                                                      type="button"
-                                                                      onClick={() =>
-                                                                        handleMoveBranchItem(
-                                                                          stage.id,
-                                                                          goal.id,
-                                                                          branch.id,
-                                                                          biIdx,
-                                                                          1
-                                                                        )
-                                                                      }
-                                                                      disabled={biIdx === brItems.length - 1}
-                                                                      title="Move down"
-                                                                      className="p-0.5 text-slate-500 hover:text-slate-200 disabled:opacity-25"
-                                                                    >
-                                                                      <ArrowDown className="w-3 h-3" />
-                                                                    </button>
-
-                                                                    {siblingBranches.length > 0 && (
-                                                                      <select
-                                                                        value=""
-                                                                        onChange={e => {
-                                                                          if (e.target.value) {
-                                                                            handleMoveBranchItemToSibling(
-                                                                              stage.id,
-                                                                              goal.id,
-                                                                              branch.id,
-                                                                              bItem.id,
-                                                                              e.target.value
-                                                                            );
-                                                                          }
-                                                                        }}
-                                                                        title="Move to another parallel branch"
-                                                                        className="rounded bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1 py-0.5 focus:outline-none cursor-pointer max-w-[74px]"
-                                                                      >
-                                                                        <option value="">Branch →</option>
-                                                                        {siblingBranches.map(sb => (
-                                                                          <option
-                                                                            key={sb.id}
-                                                                            value={sb.id}
-                                                                            className="bg-slate-950 text-slate-200"
-                                                                          >
-                                                                            {sb.title || 'Untitled'}
-                                                                          </option>
-                                                                        ))}
-                                                                      </select>
+                                                                    {bItem.needsPaper && (
+                                                                      <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-400/40 text-[10px] font-bold">
+                                                                        <PenTool className="w-2.5 h-2.5" />
+                                                                        <span>Paper</span>
+                                                                      </span>
                                                                     )}
-
-                                                                    <button
-                                                                      type="button"
-                                                                      onClick={() =>
-                                                                        handlePullGoalToQuarter(
-                                                                          bItem.text,
-                                                                          bItemLinks
-                                                                        )
-                                                                      }
-                                                                      className={`px-1 py-0.5 rounded text-[10px] font-bold border ${
-                                                                        bInQuarter
-                                                                          ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35'
-                                                                          : 'bg-slate-900 text-cyan-400 border-slate-800 hover:border-cyan-500/40'
-                                                                      }`}
-                                                                    >
-                                                                      {bInQuarter
-                                                                        ? `✓ ${activeQuarterKey.slice(5)}`
-                                                                        : `+ ${activeQuarterKey.slice(5)}`}
-                                                                    </button>
-                                                                    <button
-                                                                      type="button"
-                                                                      onClick={() =>
-                                                                        handlePullGoalToMonth(
-                                                                          bItem.text,
-                                                                          bItemLinks
-                                                                        )
-                                                                      }
-                                                                      className={`px-1 py-0.5 rounded text-[10px] font-bold border ${
-                                                                        bInMonth
-                                                                          ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
-                                                                          : 'bg-slate-900 text-purple-400 border-slate-800 hover:border-purple-500/40'
-                                                                      }`}
-                                                                    >
-                                                                      {bInMonth ? '✓ Mo' : '+ Mo'}
-                                                                    </button>
-                                                                    {activeWeeklyPlan && (
+                                                                    {bInWeek && activeWeeklyPlan && (
                                                                       <button
                                                                         type="button"
-                                                                        onClick={() =>
-                                                                          handlePullGoalToWeek(
-                                                                            bItem.text,
-                                                                            bItemLinks
-                                                                          )
-                                                                        }
-                                                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                                                                          bInWeek
-                                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                                                                            : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
-                                                                        }`}
+                                                                        onClick={() => handlePullGoalToWeek(bItem.text, bItemLinks)}
+                                                                        className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 text-[10px] font-bold"
                                                                       >
-                                                                        {bInWeek
-                                                                          ? `✓ W${activeWeeklyPlan.weekNumber}`
-                                                                          : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                                        ✓ W{activeWeeklyPlan.weekNumber}
+                                                                      </button>
+                                                                    )}
+                                                                    {bInMonth && (
+                                                                      <button
+                                                                        type="button"
+                                                                        onClick={() => handlePullGoalToMonth(bItem.text, bItemLinks)}
+                                                                        className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/35 text-[10px] font-bold"
+                                                                      >
+                                                                        ✓ Mo
+                                                                      </button>
+                                                                    )}
+                                                                    {bInQuarter && (
+                                                                      <button
+                                                                        type="button"
+                                                                        onClick={() => handlePullGoalToQuarter(bItem.text, bItemLinks)}
+                                                                        className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 text-[10px] font-bold"
+                                                                      >
+                                                                        ✓ {activeQuarterKey.slice(5)}
                                                                       </button>
                                                                     )}
 
-                                                                    <button
-                                                                      type="button"
-                                                                      onClick={() =>
-                                                                        handleUpdateBranch(
-                                                                          stage.id,
-                                                                          goal.id,
-                                                                          branch.id,
-                                                                          {
-                                                                            items: brItems.filter(
-                                                                              it => it.id !== bItem.id
-                                                                            )
-                                                                          }
-                                                                        )
-                                                                      }
-                                                                      title="Remove sub-step"
-                                                                      className="p-0.5 text-slate-600 hover:text-rose-400"
-                                                                    >
-                                                                      <Trash2 className="w-3 h-3" />
-                                                                    </button>
+                                                                    <div className="relative" data-roadmap-menu>
+                                                                      <button
+                                                                        type="button"
+                                                                        onClick={() => toggleMenu(`bitem:${bItem.id}`)}
+                                                                        title="Branch item options"
+                                                                        className={`p-1 rounded-md border transition-colors ${
+                                                                          openMenuId === `bitem:${bItem.id}`
+                                                                            ? 'bg-slate-800 text-amber-300 border-amber-500/40'
+                                                                            : 'bg-slate-900/70 hover:bg-slate-800 text-slate-500 hover:text-slate-100 border-slate-800/70'
+                                                                        }`}
+                                                                      >
+                                                                        <MoreHorizontal className="w-3.5 h-3.5" />
+                                                                      </button>
+
+                                                                      {openMenuId === `bitem:${bItem.id}` && (
+                                                                        <div className="absolute right-0 mt-1 w-64 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                                                                          <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                              toggleBranchItemPaperFlag(
+                                                                                stage.id,
+                                                                                goal.id,
+                                                                                branch.id,
+                                                                                bItem.id
+                                                                              );
+                                                                              closeMenus();
+                                                                            }}
+                                                                            className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-violet-300 hover:bg-violet-500/10 transition-colors"
+                                                                          >
+                                                                            <PenTool className="w-3.5 h-3.5" />
+                                                                            <span>
+                                                                              {bItem.needsPaper
+                                                                                ? 'Clear paper flag'
+                                                                                : 'Flag for paper breakdown'}
+                                                                            </span>
+                                                                          </button>
+
+                                                                          <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                              setCalendarSubmenuOpen(v => !v);
+                                                                              setMoveSubmenuOpen(false);
+                                                                            }}
+                                                                            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-amber-300 hover:bg-slate-800 transition-colors"
+                                                                          >
+                                                                            <span className="flex items-center space-x-2">
+                                                                              <CalendarPlus className="w-3.5 h-3.5" />
+                                                                              <span>Send to calendar plan…</span>
+                                                                            </span>
+                                                                            <ChevronDown
+                                                                              className={`w-3.5 h-3.5 transition-transform ${
+                                                                                calendarSubmenuOpen ? 'rotate-180' : ''
+                                                                              }`}
+                                                                            />
+                                                                          </button>
+                                                                          {calendarSubmenuOpen &&
+                                                                            renderCalendarSendPanel(
+                                                                              bItem.text,
+                                                                              bItemLinks,
+                                                                              bInWeek,
+                                                                              bInMonth,
+                                                                              bInQuarter
+                                                                            )}
+
+                                                                          {siblingBranches.length > 0 && (
+                                                                            <>
+                                                                              <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                  setMoveSubmenuOpen(v => !v);
+                                                                                  setCalendarSubmenuOpen(false);
+                                                                                }}
+                                                                                className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                                                              >
+                                                                                <span className="flex items-center space-x-2">
+                                                                                  <FolderInput className="w-3.5 h-3.5 text-slate-400" />
+                                                                                  <span>Move to branch…</span>
+                                                                                </span>
+                                                                                <ChevronDown
+                                                                                  className={`w-3.5 h-3.5 transition-transform ${
+                                                                                    moveSubmenuOpen ? 'rotate-180' : ''
+                                                                                  }`}
+                                                                                />
+                                                                              </button>
+                                                                              {moveSubmenuOpen && (
+                                                                                <div className="mx-1.5 my-1 p-1.5 rounded-xl bg-slate-950 border border-slate-800 space-y-0.5">
+                                                                                  {siblingBranches.map(sb => (
+                                                                                    <button
+                                                                                      key={sb.id}
+                                                                                      type="button"
+                                                                                      onClick={() => {
+                                                                                        handleMoveBranchItemToSibling(
+                                                                                          stage.id,
+                                                                                          goal.id,
+                                                                                          branch.id,
+                                                                                          bItem.id,
+                                                                                          sb.id
+                                                                                        );
+                                                                                        closeMenus();
+                                                                                      }}
+                                                                                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-cyan-300 truncate"
+                                                                                    >
+                                                                                      → {sb.title || 'Untitled branch'}
+                                                                                    </button>
+                                                                                  ))}
+                                                                                </div>
+                                                                              )}
+                                                                            </>
+                                                                          )}
+
+                                                                          <div className="my-1 border-t border-slate-800" />
+                                                                          <div className="grid grid-cols-2 gap-1 px-1">
+                                                                            <button
+                                                                              type="button"
+                                                                              disabled={biIdx === 0}
+                                                                              onClick={() => {
+                                                                                handleMoveBranchItem(
+                                                                                  stage.id,
+                                                                                  goal.id,
+                                                                                  branch.id,
+                                                                                  biIdx,
+                                                                                  -1
+                                                                                );
+                                                                                closeMenus();
+                                                                              }}
+                                                                              className="flex items-center justify-center space-x-1 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-[11px] font-bold disabled:opacity-30"
+                                                                            >
+                                                                              <ArrowUp className="w-3 h-3" />
+                                                                              <span>Up</span>
+                                                                            </button>
+                                                                            <button
+                                                                              type="button"
+                                                                              disabled={biIdx === brItems.length - 1}
+                                                                              onClick={() => {
+                                                                                handleMoveBranchItem(
+                                                                                  stage.id,
+                                                                                  goal.id,
+                                                                                  branch.id,
+                                                                                  biIdx,
+                                                                                  1
+                                                                                );
+                                                                                closeMenus();
+                                                                              }}
+                                                                              className="flex items-center justify-center space-x-1 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-[11px] font-bold disabled:opacity-30"
+                                                                            >
+                                                                              <ArrowDown className="w-3 h-3" />
+                                                                              <span>Down</span>
+                                                                            </button>
+                                                                          </div>
+                                                                          <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                              handleUpdateBranch(
+                                                                                stage.id,
+                                                                                goal.id,
+                                                                                branch.id,
+                                                                                {
+                                                                                  items: brItems.filter(
+                                                                                    it => it.id !== bItem.id
+                                                                                  )
+                                                                                }
+                                                                              );
+                                                                              closeMenus();
+                                                                            }}
+                                                                            className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                                                          >
+                                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                                            <span>Delete</span>
+                                                                          </button>
+                                                                        </div>
+                                                                      )}
+                                                                    </div>
                                                                   </div>
                                                                 </div>
                                                               );
@@ -3944,31 +4200,19 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                           )
                                                         })
                                                       }
-                                                      className={`flex-1 min-w-0 bg-transparent text-xs focus:outline-none ${
+                                                      className={`flex-1 min-w-0 bg-transparent text-xs sm:text-sm focus:outline-none ${
                                                         sub.completed
                                                           ? 'line-through text-slate-500'
                                                           : 'text-slate-300'
                                                       }`}
                                                     />
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        toggleSubPaperFlag(stage.id, goal.id, sub.id)
-                                                      }
-                                                      title={
-                                                        sub.needsPaper
-                                                          ? 'Clear paper breakdown flag'
-                                                          : 'Flag this sub-step — feels wrong, break down on paper'
-                                                      }
-                                                      className={`p-0.5 rounded shrink-0 transition-colors ${
-                                                        sub.needsPaper
-                                                          ? 'bg-violet-500/25 text-violet-200'
-                                                          : 'text-slate-600 hover:text-violet-300'
-                                                      }`}
-                                                    >
-                                                      <Flag className="w-3 h-3" />
-                                                    </button>
-                                                    {activeWeeklyPlan && (
+                                                    {sub.needsPaper && (
+                                                      <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-400/40 text-[10px] font-bold shrink-0">
+                                                        <PenTool className="w-2.5 h-2.5" />
+                                                        <span>Paper</span>
+                                                      </span>
+                                                    )}
+                                                    {subInWeek && activeWeeklyPlan && (
                                                       <button
                                                         type="button"
                                                         onClick={() =>
@@ -3980,38 +4224,101 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                             completed: sub.completed
                                                           })
                                                         }
-                                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
-                                                          subInWeek
-                                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                                                            : 'bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/40'
-                                                        }`}
+                                                        className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 text-[10px] font-bold shrink-0"
                                                       >
-                                                        {subInWeek
-                                                          ? `✓ W${activeWeeklyPlan.weekNumber}`
-                                                          : `+ W${activeWeeklyPlan.weekNumber}`}
+                                                        ✓ W{activeWeeklyPlan.weekNumber}
                                                       </button>
                                                     )}
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        updateStage(stage.id, {
-                                                          proximalGoals: stage.proximalGoals.map(g =>
-                                                            g.id === goal.id
-                                                              ? {
-                                                                  ...g,
-                                                                  subSteps: (g.subSteps || []).filter(
-                                                                    s => s.id !== sub.id
+                                                    <div className="relative shrink-0" data-roadmap-menu>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => toggleMenu(`sub:${sub.id}`)}
+                                                        title="Sub-step options"
+                                                        className={`p-1 rounded-md border transition-colors ${
+                                                          openMenuId === `sub:${sub.id}`
+                                                            ? 'bg-slate-800 text-amber-300 border-amber-500/40'
+                                                            : 'bg-slate-900/60 hover:bg-slate-800 text-slate-500 hover:text-slate-200 border-slate-800/70'
+                                                        }`}
+                                                      >
+                                                        <MoreHorizontal className="w-3.5 h-3.5" />
+                                                      </button>
+                                                      {openMenuId === `sub:${sub.id}` && (() => {
+                                                        const subInMonth = isGoalInActiveMonth(sub.text, sub.id);
+                                                        const subInQuarter = isGoalInActiveQuarter(sub.text, sub.id);
+                                                        const subLinks = {
+                                                          strategyPlanId: activePlan.id,
+                                                          strategyStageId: stage.id,
+                                                          strategyGoalId: sub.id,
+                                                          sourceLabel: `${activePlan.title} · ${goal.text.slice(0, 24)}`,
+                                                          completed: sub.completed
+                                                        };
+                                                        return (
+                                                          <div className="absolute right-0 mt-1 w-60 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                                                            <button
+                                                              type="button"
+                                                              onClick={() => {
+                                                                toggleSubPaperFlag(stage.id, goal.id, sub.id);
+                                                                closeMenus();
+                                                              }}
+                                                              className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-violet-300 hover:bg-violet-500/10"
+                                                            >
+                                                              <PenTool className="w-3.5 h-3.5" />
+                                                              <span>
+                                                                {sub.needsPaper
+                                                                  ? 'Clear paper flag'
+                                                                  : 'Flag for paper breakdown'}
+                                                              </span>
+                                                            </button>
+                                                            <button
+                                                              type="button"
+                                                              onClick={() => setCalendarSubmenuOpen(v => !v)}
+                                                              className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-amber-300 hover:bg-slate-800"
+                                                            >
+                                                              <span className="flex items-center space-x-2">
+                                                                <CalendarPlus className="w-3.5 h-3.5" />
+                                                                <span>Send to calendar plan…</span>
+                                                              </span>
+                                                              <ChevronDown
+                                                                className={`w-3.5 h-3.5 transition-transform ${
+                                                                  calendarSubmenuOpen ? 'rotate-180' : ''
+                                                                }`}
+                                                              />
+                                                            </button>
+                                                            {calendarSubmenuOpen &&
+                                                              renderCalendarSendPanel(
+                                                                sub.text,
+                                                                subLinks,
+                                                                subInWeek,
+                                                                subInMonth,
+                                                                subInQuarter
+                                                              )}
+                                                            <div className="my-1 border-t border-slate-800" />
+                                                            <button
+                                                              type="button"
+                                                              onClick={() => {
+                                                                updateStage(stage.id, {
+                                                                  proximalGoals: stage.proximalGoals.map(g =>
+                                                                    g.id === goal.id
+                                                                      ? {
+                                                                          ...g,
+                                                                          subSteps: (g.subSteps || []).filter(
+                                                                            s => s.id !== sub.id
+                                                                          )
+                                                                        }
+                                                                      : g
                                                                   )
-                                                                }
-                                                              : g
-                                                          )
-                                                        })
-                                                      }
-                                                      className="p-0.5 text-slate-600 hover:text-rose-400 shrink-0"
-                                                      title="Remove sub-step"
-                                                    >
-                                                      <Trash2 className="w-3 h-3" />
-                                                    </button>
+                                                                });
+                                                                closeMenus();
+                                                              }}
+                                                              className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10"
+                                                            >
+                                                              <Trash2 className="w-3.5 h-3.5" />
+                                                              <span>Delete sub-step</span>
+                                                            </button>
+                                                          </div>
+                                                        );
+                                                      })()}
+                                                    </div>
                                                   </div>
                                                 );
                                               })}
@@ -4238,14 +4545,12 @@ export const StrategyRoadmapsView: React.FC = () => {
                   className="py-3 rounded-2xl border border-dashed border-violet-500/35 hover:border-violet-400/60 bg-violet-500/5 hover:bg-violet-500/15 text-xs font-extrabold text-violet-300 hover:text-violet-200 flex items-center justify-center space-x-2 transition-all"
                 >
                   <PenTool className="w-4 h-4" />
-                  <span>+ Needs Paper</span>
+                  <span>+ Brainstorm on Paper</span>
                 </button>
               </div>
             </>
           )}
-        </section>
-
-      </div>
+      </section>
     </div>
   );
 };

@@ -644,3 +644,32 @@ export interface SystemFlagEntry {
   createdAt: string;
   updatedAt: string;
 }
+
+export type ShortcutTargetKind =
+  | 'swap_plan_review'
+  | 'daily_plan'
+  | 'daily_review'
+  | 'weekly_plan'
+  | 'weekly_review'
+  | 'monthly_plan'
+  | 'monthly_review'
+  | 'quarterly_plan'
+  | 'quarterly_review'
+  | 'yearly_plan'
+  | 'yearly_review'
+  | 'roadmaps'
+  | 'checklist'
+  | 'dashboard'
+  | 'gws_studio'
+  | 'quick_gws'
+  | 'feels_off'
+  | 'roadmap_plan';
+
+export interface CustomShortcut {
+  id: string;
+  label: string;
+  target: ShortcutTargetKind;
+  roadmapPlanId?: string; // Used when target === 'roadmap_plan'
+  hotkey?: string;        // e.g. 'alt+s', 'alt+1', 'alt+shift+f'
+  pinned: boolean;        // Shown in the slim Quick-Shortcuts bar
+}
