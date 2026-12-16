@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useState } from 'react';
 import { useStorage } from '../../context/StorageContext';
 import { getLevelCapabilities } from '../../lib/levelFeatures';
 import { loadProblemsLedgerView, loadSpreadsheetMatrixView } from '../../lib/chunkPrefetch';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 import { SystemFlagModal, SystemFlagModalTab, inferFeatureFromFlag } from '../common/SystemFlagModal';
 import { AlertTriangle, Clock, Flag, LayoutDashboard, MapPin, Plus, Table, Wrench } from 'lucide-react';
 
@@ -25,10 +26,12 @@ export const DashboardView: React.FC = () => {
   const [focus, setFocus] = useState<DashboardFocus>('both');
   const [flagModalTab, setFlagModalTab] = useState<SystemFlagModalTab | null>(null);
 
-  const openProblemsCount = problems.filter(p => p.status === 'open').length;
-  const testingProblemsCount = problems.filter(p => p.status === 'testing').length;
-  const openSystemFlags = systemFlags.filter(
-    f => f.status === 'open' || f.status === 'investigating'
+  const safeProblems = Array.isArray(problems) ? problems : [];
+  const safeSystemFlags = Array.isArray(systemFlags) ? systemFlags : [];
+  const openProblemsCount = safeProblems.filter(p => p?.status === 'open').length;
+  const testingProblemsCount = safeProblems.filter(p => p?.status === 'testing').length;
+  const openSystemFlags = safeSystemFlags.filter(
+    f => f && (f.status === 'open' || f.status === 'investigating')
   );
 
   const showMatrix = canShowMatrix && (focus === 'both' || focus === 'matrix');
@@ -156,7 +159,8 @@ export const DashboardView: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {(focus === 'signals' ? openSystemFlags : openSystemFlags.slice(0, 4)).map(flag => {
-                const occs = flag.occurrences || [];
+                const occs = Array.isArray(flag.occurrences) ? flag.occurrences : [];
+                const shots = Array.isArray(flag.screenshots) ? flag.screenshots : [];
                 const latest = occs[0];
                 return (
                   <button
@@ -194,7 +198,9 @@ export const DashboardView: React.FC = () => {
                         )}
                         <span className="inline-flex items-center gap-1 font-mono">
                           <Clock className="w-2.5 h-2.5 text-amber-400" />
-                          {latest ? `${latest.date} ${latest.time}` : flag.createdAt.slice(0, 10)}
+                          {latest
+                            ? `${latest.date || ''} ${latest.time || ''}`.trim()
+                            : (flag.createdAt || '').slice(0, 10)}
                         </span>
                       </div>
                     </div>
@@ -206,9 +212,9 @@ export const DashboardView: React.FC = () => {
                     <div className="text-xs text-slate-200 line-clamp-2">
                       {flag.whatFeelsOff}
                     </div>
-                    {(flag.screenshots || []).length > 0 && (
+                    {shots.length > 0 && (
                       <div className="flex items-center gap-1.5 pt-0.5">
-                        {(flag.screenshots || []).slice(0, 3).map(shot => (
+                        {shots.slice(0, 3).map(shot => (
                           <img
                             key={shot.id}
                             src={shot.dataUrl}
@@ -233,18 +239,22 @@ export const DashboardView: React.FC = () => {
       {/* Weekly Matrix Section */}
       {showMatrix && (
         <section className="space-y-3">
-          <Suspense fallback={<SectionFallback />}>
-            <SpreadsheetMatrixView />
-          </Suspense>
+          <ErrorBoundary label="Weekly Matrix">
+            <Suspense fallback={<SectionFallback />}>
+              <SpreadsheetMatrixView />
+            </Suspense>
+          </ErrorBoundary>
         </section>
       )}
 
       {/* Problems Section */}
       {showProblems && (
         <section className="space-y-3">
-          <Suspense fallback={<SectionFallback />}>
-            <ProblemsLedgerView />
-          </Suspense>
+          <ErrorBoundary label="Problems Ledger">
+            <Suspense fallback={<SectionFallback />}>
+              <ProblemsLedgerView />
+            </Suspense>
+          </ErrorBoundary>
         </section>
       )}
 

@@ -1,5 +1,6 @@
 import React from 'react';
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, RotateCcw, RefreshCw } from 'lucide-react';
+import { isChunkLoadError } from '../../lib/chunkPrefetch';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -10,18 +11,20 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isStaleChunk: boolean;
 }
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: '', isStaleChunk: false };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      errorMessage: error?.message || 'An unexpected rendering error occurred.'
+      errorMessage: error?.message || 'An unexpected rendering error occurred.',
+      isStaleChunk: isChunkLoadError(error)
     };
   }
 
@@ -30,11 +33,15 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   handleRetry = () => {
-    this.setState({ hasError: false, errorMessage: '' });
+    if (this.state.isStaleChunk && typeof window !== 'undefined') {
+      window.location.reload();
+      return;
+    }
+    this.setState({ hasError: false, errorMessage: '', isStaleChunk: false });
   };
 
   handleRecoverHome = () => {
-    this.setState({ hasError: false, errorMessage: '' });
+    this.setState({ hasError: false, errorMessage: '', isStaleChunk: false });
     if (this.props.onReset) {
       this.props.onReset();
     }
@@ -50,10 +57,16 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             </div>
             <div className="space-y-1">
               <h2 className="text-lg font-extrabold text-slate-100">
-                {this.props.label ? `${this.props.label} ran into an issue` : 'This view ran into an issue'}
+                {this.state.isStaleChunk
+                  ? 'A newer version of LEGIO is live'
+                  : this.props.label
+                  ? `${this.props.label} ran into an issue`
+                  : 'This view ran into an issue'}
               </h2>
               <p className="text-xs text-slate-400">
-                Your data is safely saved in local storage and cloud sync. Only this panel was interrupted.
+                {this.state.isStaleChunk
+                  ? 'Your data is safely saved. Reload once to load the updated app files.'
+                  : 'Your data is safely saved in local storage and cloud sync. Only this panel was interrupted.'}
               </p>
               {this.state.errorMessage && (
                 <p className="mt-2 text-[11px] font-mono text-rose-300 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 break-words">
@@ -67,8 +80,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 onClick={this.handleRetry}
                 className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Try Again</span>
+                {this.state.isStaleChunk ? (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                <span>{this.state.isStaleChunk ? 'Reload Latest Version' : 'Try Again'}</span>
               </button>
               {this.props.onReset && (
                 <button

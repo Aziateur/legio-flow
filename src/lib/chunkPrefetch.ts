@@ -1,13 +1,40 @@
 import { SystemLevel } from '../types/schema';
 import { AppMainTab, AppPlanningSubTab, AppReviewSubTab, getLevelCapabilities } from './levelFeatures';
 
+const CHUNK_RELOAD_GUARD_KEY = 'legio_chunk_reload_at';
+
+export const isChunkLoadError = (err: unknown): boolean => {
+  const msg = String((err as { message?: string } | null)?.message || err || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('chunkloaderror') ||
+    msg.includes('loading chunk') ||
+    msg.includes('strict mime type checking')
+  );
+};
+
 // Singleton promise-cached dynamic loaders so React.lazy() & background prefetch share the exact same in-flight fetch.
+// Also auto-recovers once if a new Cloudflare Pages deployment replaced old hashed chunk URLs.
 const memoLoader = <T,>(loader: () => Promise<T>): (() => Promise<T>) => {
   let cached: Promise<T> | null = null;
   return () => {
     if (!cached) {
       cached = loader().catch(err => {
         cached = null;
+        if (typeof window !== 'undefined' && isChunkLoadError(err)) {
+          try {
+            const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || '0');
+            if (!lastReload || Date.now() - lastReload > 15_000) {
+              sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
+              window.location.reload();
+              return new Promise<T>(() => {});
+            }
+          } catch {
+            // ignore storage restrictions
+          }
+        }
         throw err;
       });
     }
@@ -91,6 +118,7 @@ export const scheduleIdlePrefetchForLevel = (level: SystemLevel): (() => void) =
   const queue: Array<() => Promise<unknown>> = [loadChecklistView, loadReviewHub];
   if (caps.gwsStudio) queue.push(loadGWSStudio);
   if (caps.weeklyPlan) queue.push(loadWeeklyGoalCrusherView);
+  if (caps.weeksMatrix || caps.problemsInboxLite) queue.push(loadDashboardView);
   if (caps.weeksMatrix) queue.push(loadSpreadsheetMatrixView);
   if (caps.roadmaps) queue.push(loadStrategyRoadmapsView);
   if (caps.quarterlyPlan) queue.push(loadQuarterlyPlanSection);
