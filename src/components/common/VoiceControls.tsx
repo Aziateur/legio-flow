@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Volume2, Square } from 'lucide-react';
+import { Mic, Volume2, Square, Loader2 } from 'lucide-react';
 
 export type VoiceLang = 'en-US' | 'fr-FR';
 
@@ -66,41 +66,6 @@ export const VoiceLangToggle: React.FC<{ className?: string }> = ({ className = 
   );
 };
 
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: SpeechRecognitionResultLike;
-  };
-}
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((e: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-const getSpeechRecognitionCtor = (): (new () => SpeechRecognitionLike) | null => {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as {
-    SpeechRecognition?: new () => SpeechRecognitionLike;
-    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-  };
-  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
-};
-
 interface DictateButtonProps {
   onTranscript: (text: string) => void;
   continuous?: boolean;
@@ -110,94 +75,183 @@ interface DictateButtonProps {
   className?: string;
 }
 
+const pickAudioMimeType = (): string => {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus'
+  ];
+  return candidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+};
+
+const formatElapsed = (sec: number): string => {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+};
+
 export const DictateButton: React.FC<DictateButtonProps> = ({
   onTranscript,
-  continuous = false,
   size = 'sm',
   label,
   title,
   className = ''
 }) => {
   const [lang] = useVoiceLang();
-  const [listening, setListening] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const recRef = useRef<SpeechRecognitionLike | null>(null);
+
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const timerRef = useRef<number | null>(null);
   const callbackRef = useRef(onTranscript);
+  const langRef = useRef(lang);
   callbackRef.current = onTranscript;
+  langRef.current = lang;
+
+  const showTempError = (msg: string) => {
+    setErrorMsg(msg);
+    window.setTimeout(() => setErrorMsg(null), 4200);
+  };
+
+  const cleanupMedia = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+    recorderRef.current = null;
+  };
 
   useEffect(() => {
     return () => {
       try {
-        recRef.current?.stop();
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+          recorderRef.current.stop();
+        }
       } catch {
         // ignore
       }
+      cleanupMedia();
     };
   }, []);
 
-  const stopListening = () => {
-    try {
-      recRef.current?.stop();
-    } catch {
-      // ignore
+  const stopRecording = () => {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    } else {
+      cleanupMedia();
+      setStatus('idle');
     }
-    recRef.current = null;
-    setListening(false);
   };
 
-  const toggleListening = () => {
-    if (listening) {
-      stopListening();
+  const startRecording = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      showTempError('Microphone recording is not supported in this browser.');
       return;
     }
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setErrorMsg('Voice dictation requires Chrome, Edge, or Safari.');
-      setTimeout(() => setErrorMsg(null), 3500);
+    if (typeof MediaRecorder === 'undefined') {
+      showTempError('Audio recording is not supported in this browser.');
       return;
     }
+
     try {
-      const rec = new Ctor();
-      rec.lang = lang;
-      rec.continuous = continuous;
-      rec.interimResults = false;
-      rec.onresult = (event: SpeechRecognitionEventLike) => {
-        const chunks: string[] = [];
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const res = event.results[i];
-          if (res?.isFinal && res[0]?.transcript) {
-            chunks.push(res[0].transcript.trim());
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+
+      const mimeType = pickAudioMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          chunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const blobType = recorder.mimeType || mimeType || 'audio/webm';
+        const audioBlob = new Blob(chunksRef.current, { type: blobType });
+        chunksRef.current = [];
+        cleanupMedia();
+
+        if (audioBlob.size < 400) {
+          setStatus('idle');
+          showTempError('Too short — tap Dictate, speak, then tap Stop.');
+          return;
+        }
+
+        setStatus('transcribing');
+        try {
+          const langCode = langRef.current.slice(0, 2);
+          const resp = await fetch(`/api/transcribe?lang=${encodeURIComponent(langCode)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': blobType },
+            body: audioBlob
+          });
+          const data = (await resp.json().catch(() => ({}))) as { text?: string; error?: string };
+          if (!resp.ok) {
+            throw new Error(data.error || `Transcription failed (${resp.status})`);
           }
-        }
-        const combined = chunks.join(' ').trim();
-        if (combined) {
-          callbackRef.current(combined);
+          const text = (data.text || '').trim();
+          if (text) {
+            callbackRef.current(text);
+          } else {
+            showTempError('No speech heard — try speaking closer to the mic.');
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Transcription failed';
+          showTempError(msg);
+        } finally {
+          setStatus('idle');
+          setElapsedSec(0);
         }
       };
-      rec.onerror = (ev) => {
-        if (ev?.error && ev.error !== 'no-speech' && ev.error !== 'aborted') {
-          setErrorMsg(
-            ev.error === 'not-allowed'
-              ? 'Microphone permission denied.'
-              : `Voice error: ${ev.error}`
-          );
-          setTimeout(() => setErrorMsg(null), 3500);
-        }
-        setListening(false);
-        recRef.current = null;
-      };
-      rec.onend = () => {
-        setListening(false);
-        recRef.current = null;
-      };
-      recRef.current = rec;
-      rec.start();
-      setListening(true);
+
+      recorderRef.current = recorder;
+      setElapsedSec(0);
       setErrorMsg(null);
-    } catch {
-      setErrorMsg('Could not start microphone.');
-      setTimeout(() => setErrorMsg(null), 3000);
-      setListening(false);
+      setStatus('recording');
+      recorder.start(250);
+
+      timerRef.current = window.setInterval(() => {
+        setElapsedSec(prev => {
+          const next = prev + 1;
+          if (next >= 120) {
+            stopRecording();
+          }
+          return next;
+        });
+      }, 1000);
+    } catch (err) {
+      cleanupMedia();
+      setStatus('idle');
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        showTempError('Microphone blocked — allow mic access in your browser bar.');
+      } else if (name === 'NotFoundError') {
+        showTempError('No microphone detected on this device.');
+      } else {
+        showTempError('Could not start microphone.');
+      }
+    }
+  };
+
+  const handleClick = () => {
+    if (status === 'transcribing') return;
+    if (status === 'recording') {
+      stopRecording();
+    } else {
+      void startRecording();
     }
   };
 
@@ -208,25 +262,44 @@ export const DictateButton: React.FC<DictateButtonProps> = ({
     <span className="relative inline-flex items-center">
       <button
         type="button"
-        onClick={toggleListening}
+        onClick={handleClick}
+        disabled={status === 'transcribing'}
         title={
           errorMsg ||
           title ||
-          (listening
-            ? `Listening (${lang === 'en-US' ? 'EN' : 'FR'}) — click to stop`
-            : `Dictate with voice (${lang === 'en-US' ? 'EN' : 'FR'})`)
+          (status === 'recording'
+            ? `Recording (${lang === 'en-US' ? 'EN' : 'FR'}) — click to stop & transcribe`
+            : status === 'transcribing'
+            ? 'Transcribing audio with Whisper...'
+            : `Dictate with Whisper voice (${lang === 'en-US' ? 'EN' : 'FR'})`)
         }
         className={`inline-flex items-center space-x-1 rounded-xl border font-bold transition-all shrink-0 ${padCls} ${
-          listening
-            ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 animate-pulse shadow-sm shadow-rose-500/20'
+          status === 'recording'
+            ? 'bg-rose-500/20 text-rose-300 border-rose-500/55 shadow-sm shadow-rose-500/20'
+            : status === 'transcribing'
+            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 cursor-wait'
             : 'bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-amber-300 border-slate-800 hover:border-amber-500/35'
         } ${className}`}
       >
-        {listening ? <MicOff className={iconCls} /> : <Mic className={iconCls} />}
-        {(label || listening) && <span>{listening ? 'Stop Mic' : label}</span>}
+        {status === 'recording' ? (
+          <>
+            <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0" />
+            <span className="font-mono">Stop {formatElapsed(elapsedSec)}</span>
+          </>
+        ) : status === 'transcribing' ? (
+          <>
+            <Loader2 className={`${iconCls} animate-spin`} />
+            <span>Transcribing...</span>
+          </>
+        ) : (
+          <>
+            <Mic className={iconCls} />
+            {label && <span>{label}</span>}
+          </>
+        )}
       </button>
       {errorMsg && (
-        <span className="absolute bottom-full right-0 mb-1.5 whitespace-nowrap px-2.5 py-1 rounded-lg bg-rose-950 border border-rose-500/40 text-[10px] font-bold text-rose-200 shadow-xl z-30">
+        <span className="absolute bottom-full right-0 mb-1.5 max-w-[260px] whitespace-normal px-2.5 py-1.5 rounded-lg bg-rose-950 border border-rose-500/45 text-[10px] font-bold text-rose-200 shadow-xl z-40">
           {errorMsg}
         </span>
       )}
