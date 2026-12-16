@@ -402,6 +402,13 @@ export interface AllowanceItem {
 }
 
 export type StrategySectionMode = 'actions' | 'steps' | 'notes';
+export type StrategyStageStatus = 'active' | 'up_next' | 'done';
+
+export interface StrategyStepResource {
+  id: string;
+  label: string;
+  url?: string;
+}
 
 export interface StrategyStepBranch {
   id: string;
@@ -417,7 +424,11 @@ export interface StrategyProximalGoal {
   id: string;
   text: string;
   completed: boolean;
-  note?: string; // Optional concise note/spec for this action or step
+  isCurrentFocus?: boolean;   // Explicitly pinned as the active focus step
+  note?: string;              // Multi-line thinking, context, or spec for this step
+  condition?: string;         // Optional If/Then rule or prerequisite condition
+  riskOrUnknown?: string;     // Optional open question, risk, or unknown
+  resources?: StrategyStepResource[]; // Links or reference materials attached to this step
   subSteps?: StrategyProximalGoal[]; // Nested sub-actions / sub-steps as clarity grows
   branches?: StrategyStepBranch[]; // Parallel branches running simultaneously inside this step & converging to the next step
   needsPaper?: boolean; // Flagged as feeling wrong in the plan — must be broken down on paper
@@ -428,6 +439,11 @@ export interface StrategyProximalGoal {
 export interface StrategyStage {
   id: string;
   title: string;             // Section title (e.g. "Actions toward outcome", "Launch Steps")
+  stageStatus?: StrategyStageStatus; // Explicit 'active' ("You are here"), 'up_next', or 'done'
+  stageGoal?: string;        // 1-line purpose / what this stage achieves
+  startingState?: string;    // "Now" — where things currently stand entering this stage
+  targetState?: string;      // "After" — concrete state once this stage is complete
+  stageNotes?: string;       // Context & thinking scratchpad available alongside Steps or Actions
   mode?: StrategySectionMode; // 'actions' = unordered cluster, 'steps' = chronological 1→2→3, 'notes' = freeform paper scratchpad
   notesBody?: string;        // Freeform notes / paper transcription text
   systemState: string;       // Optional legacy tag

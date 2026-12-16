@@ -11,7 +11,9 @@ import {
   StrategyProximalGoal,
   StrategySectionMode,
   StrategyStage,
-  StrategyStepBranch
+  StrategyStageStatus,
+  StrategyStepBranch,
+  StrategyStepResource
 } from '../../types/schema';
 import { getQuarterKeyForDate } from '../../lib/macroAnalytics';
 import {
@@ -59,10 +61,19 @@ import {
   CornerDownRight,
   MoreHorizontal,
   ArrowLeft,
+  ArrowRight,
   CalendarPlus,
   FolderInput,
   History,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Target,
+  MapPin,
+  StickyNote,
+  AlertTriangle,
+  Link2,
+  ExternalLink,
+  X,
+  Crosshair
 } from 'lucide-react';
 
 const POSSIBLE_BOARD_ID = '__possible_roadmaps__';
@@ -101,6 +112,54 @@ const resolveSectionMode = (stage: StrategyStage): StrategySectionMode => {
   // Legacy Stage 0/1/2 plans with gate criteria default to chronological steps; otherwise unordered actions
   if (/^stage\s+\d+/i.test(stage.title) || stage.gateCriterion?.trim()) return 'steps';
   return 'actions';
+};
+
+const isStageAutoDone = (stage: StrategyStage): boolean => {
+  if (stage.gatePassed) return true;
+  const mode = resolveSectionMode(stage);
+  if (mode === 'notes') return false;
+  const { done, total } = getStageProgress(stage);
+  return total > 0 && done === total;
+};
+
+const resolveStageStatus = (
+  stage: StrategyStage,
+  allStages: StrategyStage[]
+): StrategyStageStatus => {
+  if (stage.stageStatus) return stage.stageStatus;
+  if (isStageAutoDone(stage)) return 'done';
+  // First non-done stage defaults to 'active' ("You are here")
+  const firstOpen = allStages.find(
+    s => s.stageStatus === 'active' || (!s.stageStatus && !isStageAutoDone(s))
+  );
+  return firstOpen?.id === stage.id ? 'active' : 'up_next';
+};
+
+const STAGE_STATUS_META: Record<
+  StrategyStageStatus,
+  { label: string; shortLabel: string; dotCls: string; pillCls: string; hint: string }
+> = {
+  active: {
+    label: 'Active · You are here',
+    shortLabel: 'Active',
+    dotCls: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.7)]',
+    pillCls: 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25',
+    hint: 'Current stage in focus'
+  },
+  up_next: {
+    label: 'Up Next',
+    shortLabel: 'Up Next',
+    dotCls: 'bg-slate-500',
+    pillCls: 'bg-slate-900 text-slate-400 border-slate-700/80 hover:text-slate-200 hover:border-slate-600',
+    hint: 'Planned ahead — not active yet'
+  },
+  done: {
+    label: 'Done',
+    shortLabel: 'Done',
+    dotCls: 'bg-emerald-400',
+    pillCls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25',
+    hint: 'Stage completed'
+  }
 };
 
 const isGoalEffectivelyDone = (goal: StrategyProximalGoal): boolean => {
@@ -267,6 +326,12 @@ export const StrategyRoadmapsView: React.FC = () => {
 
   const [collapsedStageIds, setCollapsedStageIds] = useState<Record<string, boolean>>({});
   const [openDetailsStageIds, setOpenDetailsStageIds] = useState<Record<string, boolean>>({});
+  const [openStageNotesIds, setOpenStageNotesIds] = useState<Record<string, boolean>>({});
+  const [openStageFrameIds, setOpenStageFrameIds] = useState<Record<string, boolean>>({});
+  const [openStageDoneIds, setOpenStageDoneIds] = useState<Record<string, boolean>>({});
+  const [openStageBoundaryIds, setOpenStageBoundaryIds] = useState<Record<string, boolean>>({});
+  const [openStepDetailIds, setOpenStepDetailIds] = useState<Record<string, boolean>>({});
+  const [resourceDrafts, setResourceDrafts] = useState<Record<string, { label: string; url: string }>>({});
   const [collapsedGoalIds, setCollapsedGoalIds] = useState<Record<string, boolean>>({});
   const [collapsedBranchIds, setCollapsedBranchIds] = useState<Record<string, boolean>>({});
   const [goalDrafts, setGoalDrafts] = useState<Record<string, string>>({});
@@ -555,6 +620,67 @@ export const StrategyRoadmapsView: React.FC = () => {
     if (!activePlan) return;
     updateActivePlan({
       stages: activePlan.stages.map(s => (s.id === stageId ? { ...s, ...patch } : s))
+    });
+  };
+
+  const updateGoalInStage = (
+    stageId: string,
+    goalId: string,
+    patch: Partial<StrategyProximalGoal>
+  ) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g => (g.id === goalId ? { ...g, ...patch } : g))
+    });
+  };
+
+  const toggleGoalCurrentFocus = (stageId: string, goalId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    if (!stage) return;
+    const target = stage.proximalGoals.find(g => g.id === goalId);
+    if (!target) return;
+    const nextVal = !target.isCurrentFocus;
+    updateStage(stageId, {
+      proximalGoals: stage.proximalGoals.map(g => ({
+        ...g,
+        isCurrentFocus: g.id === goalId ? (nextVal ? true : undefined) : undefined
+      }))
+    });
+  };
+
+  const handleAddResourceToGoal = (stageId: string, goalId: string) => {
+    if (!activePlan) return;
+    const draft = resourceDrafts[goalId];
+    const rawLabel = (draft?.label || '').trim();
+    const rawUrl = (draft?.url || '').trim();
+    if (!rawLabel && !rawUrl) return;
+    const normalizedUrl =
+      rawUrl && !/^https?:\/\//i.test(rawUrl) && rawUrl.includes('.') ? `https://${rawUrl}` : rawUrl;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    const goal = stage?.proximalGoals.find(g => g.id === goalId);
+    if (!goal) return;
+    const nextRes: StrategyStepResource = {
+      id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      label: rawLabel || normalizedUrl.replace(/^https?:\/\//i, '').slice(0, 42),
+      ...(normalizedUrl ? { url: normalizedUrl } : {})
+    };
+    updateGoalInStage(stageId, goalId, {
+      resources: [...(goal.resources || []), nextRes]
+    });
+    setResourceDrafts(prev => ({ ...prev, [goalId]: { label: '', url: '' } }));
+  };
+
+  const handleRemoveResourceFromGoal = (stageId: string, goalId: string, resId: string) => {
+    if (!activePlan) return;
+    const stage = activePlan.stages.find(s => s.id === stageId);
+    const goal = stage?.proximalGoals.find(g => g.id === goalId);
+    if (!goal) return;
+    const remaining = (goal.resources || []).filter(r => r.id !== resId);
+    updateGoalInStage(stageId, goalId, {
+      resources: remaining.length > 0 ? remaining : undefined
     });
   };
 
@@ -1282,6 +1408,9 @@ export const StrategyRoadmapsView: React.FC = () => {
     }
     activePlan.stages.forEach(stage => {
       const m = resolveSectionMode(stage);
+      if (stage.stageGoal?.trim()) {
+        parts.push(`Goal for ${stage.title}: ${stage.stageGoal.trim()}.`);
+      }
       if (m === 'notes') {
         parts.push(`Paper brainstorm stage: ${stage.title}.`);
         if (stage.notesBody?.trim()) parts.push(stage.notesBody.trim());
@@ -1290,6 +1419,9 @@ export const StrategyRoadmapsView: React.FC = () => {
       parts.push(
         `${m === 'steps' ? 'Chronological steps' : 'Action cluster'}: ${stage.title}.`
       );
+      if (stage.stageNotes?.trim()) {
+        parts.push(`Context: ${stage.stageNotes.trim()}.`);
+      }
       stage.proximalGoals.forEach((g, gi) => {
         if (!g.text.trim()) return;
         const prefix = m === 'steps' ? `Step ${gi + 1}: ` : '';
@@ -1298,6 +1430,9 @@ export const StrategyRoadmapsView: React.FC = () => {
             g.needsPaper ? ' (flagged for paper)' : ''
           }.`
         );
+        if (g.note?.trim()) parts.push(g.note.trim());
+        if (g.condition?.trim()) parts.push(`Condition: ${g.condition.trim()}.`);
+        if (g.riskOrUnknown?.trim()) parts.push(`Risk or unknown: ${g.riskOrUnknown.trim()}.`);
         (g.branches || []).forEach(br => {
           parts.push(`Parallel branch ${br.title || ''}:`);
           (br.items || []).forEach((it, ii) => {
@@ -1331,14 +1466,23 @@ export const StrategyRoadmapsView: React.FC = () => {
 
     activePlan.stages.forEach((stage) => {
       const mode = resolveSectionMode(stage);
+      const stStatus = resolveStageStatus(stage, activePlan.stages);
       const modeTag =
         mode === 'steps'
           ? 'Chronological Steps'
           : mode === 'notes'
           ? 'Must Brainstorm on Paper'
           : 'Actions';
-      lines.push(`## ${stage.title} (${modeTag})`);
+      lines.push(`## ${stage.title} (${STAGE_STATUS_META[stStatus].shortLabel} · ${modeTag})`);
+      if (stage.stageGoal?.trim()) lines.push(`> Goal: ${stage.stageGoal.trim()}`);
+      if (stage.startingState?.trim()) lines.push(`- **Now:** ${stage.startingState.trim()}`);
+      if (stage.targetState?.trim()) lines.push(`- **After:** ${stage.targetState.trim()}`);
       lines.push('');
+      if (stage.stageNotes?.trim()) {
+        lines.push(`**Context & Notes:**`);
+        lines.push(stage.stageNotes.trim());
+        lines.push('');
+      }
       if (mode === 'notes' && stage.notesBody?.trim()) {
         lines.push(stage.notesBody.trim());
         lines.push('');
@@ -1355,6 +1499,12 @@ export const StrategyRoadmapsView: React.FC = () => {
               branches.length > 0 ? ` (${branches.length} parallel branches)` : ''
             }`
           );
+          if (g.note?.trim()) lines.push(`  - Note: ${g.note.trim().replace(/\n/g, ' ')}`);
+          if (g.condition?.trim()) lines.push(`  - If/Then: ${g.condition.trim()}`);
+          if (g.riskOrUnknown?.trim()) lines.push(`  - Risk / Unknown: ${g.riskOrUnknown.trim()}`);
+          (g.resources || []).forEach(r => {
+            lines.push(`  - Resource: ${r.url ? `[${r.label}](${r.url})` : r.label}`);
+          });
           (g.subSteps || []).forEach(sub => {
             const subPaper = sub.needsPaper
               ? ` [NEEDS PAPER${sub.paperFlagNote?.trim() ? `: ${sub.paperFlagNote.trim()}` : ''}]`
@@ -2510,54 +2660,72 @@ export const StrategyRoadmapsView: React.FC = () => {
                     )}
                   </div>
                 )}
-                {activePlan.stages.length > 1 && (
-                <div className="flex items-center gap-2 overflow-x-auto pt-3 border-t border-slate-800/80 pb-1">
-                  {activePlan.stages.map((stage) => {
-                    const mode = resolveSectionMode(stage);
-                    const { done, total } = getStageProgress(stage);
-                    const allDone = mode !== 'notes' && total > 0 && done === total;
-                    return (
-                      <button
-                        key={stage.id}
-                        type="button"
-                        onClick={() => {
-                          setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
-                          document.getElementById(`strategy_stage_${stage.id}`)?.scrollIntoView({
-                            behavior: 'smooth',
-                            block: 'start'
-                          });
-                        }}
-                        className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all ${
-                          allDone
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                            : mode === 'steps'
-                            ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
-                            : mode === 'notes'
-                            ? 'bg-violet-500/15 text-violet-300 border-violet-500/40 hover:bg-violet-500/25'
-                            : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
-                        }`}
-                      >
-                        {mode === 'steps' ? (
-                          <ListOrdered className="w-3.5 h-3.5 shrink-0" />
-                        ) : mode === 'notes' ? (
-                          <PenTool className="w-3.5 h-3.5 shrink-0" />
-                        ) : (
-                          <List className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                        <span className="max-w-[180px] truncate">{stage.title}</span>
-                        {mode === 'notes' ? (
-                          <span className="text-[10px] uppercase tracking-wider opacity-85">
-                            Paper
-                          </span>
-                        ) : total > 0 ? (
-                          <span className="font-mono text-[10px] opacity-75">
-                            {done}/{total}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
+                {/* Visual Stage Flow Map ("Where I am right now" across the entire plan) */}
+                {activePlan.stages.length > 0 && (
+                  <div className="pt-3 border-t border-slate-800/80 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-widest text-slate-500">
+                      <span>Roadmap Flow · Where You Are</span>
+                      {activePlanProgress && activePlanProgress.total > 0 && (
+                        <span className="font-mono text-slate-400">
+                          {activePlanProgress.done}/{activePlanProgress.total} ({activePlanProgress.pct}%)
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {activePlan.stages.map((stage, sIdx) => {
+                        const mode = resolveSectionMode(stage);
+                        const stStatus = resolveStageStatus(stage, activePlan.stages);
+                        const { done, total } = getStageProgress(stage);
+                        return (
+                          <React.Fragment key={stage.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
+                                document.getElementById(`strategy_stage_${stage.id}`)?.scrollIntoView({
+                                  behavior: 'smooth',
+                                  block: 'start'
+                                });
+                              }}
+                              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all ${
+                                stStatus === 'done'
+                                  ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/20'
+                                  : stStatus === 'active'
+                                  ? 'bg-amber-500/15 text-amber-200 border-amber-400/50 shadow-sm shadow-amber-500/15'
+                                  : mode === 'notes'
+                                  ? 'bg-violet-500/12 text-violet-300 border-violet-500/35 hover:bg-violet-500/20'
+                                  : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  STAGE_STATUS_META[stStatus].dotCls
+                                }`}
+                              />
+                              <span className="max-w-[190px] truncate">{stage.title}</span>
+                              {stStatus === 'active' && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 text-[9px] font-extrabold uppercase tracking-wider">
+                                  Now
+                                </span>
+                              )}
+                              {mode === 'notes' ? (
+                                <span className="text-[10px] uppercase tracking-wider text-violet-300/90">
+                                  Paper
+                                </span>
+                              ) : total > 0 ? (
+                                <span className="font-mono text-[10px] opacity-75">
+                                  {done}/{total}
+                                </span>
+                              ) : null}
+                            </button>
+                            {sIdx < activePlan.stages.length - 1 && (
+                              <ArrowRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -2703,36 +2871,100 @@ export const StrategyRoadmapsView: React.FC = () => {
               <div className="space-y-5">
                 {activePlan.stages.map((stage, idx) => {
                   const mode = resolveSectionMode(stage);
+                  const stageStatus = resolveStageStatus(stage, activePlan.stages);
                   const isCollapsed = Boolean(collapsedStageIds[stage.id]);
                   const { done: completedGoals, total: totalGoals } = getStageProgress(stage);
-                  const allDone = mode !== 'notes' && totalGoals > 0 && completedGoals === totalGoals;
-                  const legacyFieldsCount = [
-                    stage.gateCriterion,
-                    stage.notPossibleUntil,
-                    stage.whatItLooksLike,
-                    stage.dayInALife
-                  ].filter(v => Boolean(v && v.trim())).length;
+                  const allDone = stageStatus === 'done' || (mode !== 'notes' && totalGoals > 0 && completedGoals === totalGoals);
+                  const hasStageNotes = Boolean(stage.stageNotes?.trim());
+                  const stageNotesOpen = Boolean(openStageNotesIds[stage.id]);
+                  const hasFrame = Boolean(stage.startingState?.trim() || stage.targetState?.trim());
+                  const frameOpen = Boolean(openStageFrameIds[stage.id]) || hasFrame;
+                  const hasDoneCrit = Boolean(stage.gateCriterion?.trim());
+                  const doneCritOpen = Boolean(openStageDoneIds[stage.id]) || hasDoneCrit;
+                  const hasBoundary = Boolean(stage.notPossibleUntil?.trim());
+                  const boundaryOpen = Boolean(openStageBoundaryIds[stage.id]) || hasBoundary;
+                  const hasLegacyExtra = Boolean(stage.whatItLooksLike?.trim() || stage.dayInALife?.trim());
                   const detailsOpen = Boolean(openDetailsStageIds[stage.id]);
                   const otherSections = activePlan.stages.filter(s => s.id !== stage.id);
+
+                  // Determine which step is "Current Focus" / "NEXT" inside this stage
+                  const pinnedFocusGoal = stage.proximalGoals.find(
+                    g => g.isCurrentFocus && !isGoalEffectivelyDone(g)
+                  );
+                  const autoNextGoal =
+                    !pinnedFocusGoal && stageStatus === 'active'
+                      ? stage.proximalGoals.find(g => !isGoalEffectivelyDone(g))
+                      : undefined;
+                  const activeFocusGoalId = pinnedFocusGoal?.id || autoNextGoal?.id || null;
 
                   return (
                     <article
                       id={`strategy_stage_${stage.id}`}
                       key={stage.id}
                       className={`rounded-3xl border shadow-xl overflow-visible transition-all ${
-                        allDone
-                          ? 'bg-slate-900/85 border-emerald-500/30'
+                        stageStatus === 'done'
+                          ? 'bg-slate-900/80 border-emerald-500/35 border-l-4 border-l-emerald-400'
+                          : stageStatus === 'active'
+                          ? 'bg-slate-900/95 border-amber-500/35 border-l-4 border-l-amber-400 shadow-amber-500/5'
                           : mode === 'notes'
-                          ? 'bg-slate-900/95 border-violet-500/40'
-                          : mode === 'steps'
-                          ? 'bg-slate-900/95 border-cyan-500/30'
-                          : 'bg-slate-900/95 border-slate-800'
+                          ? 'bg-slate-900/95 border-violet-500/40 border-l-4 border-l-violet-400'
+                          : 'bg-slate-900/90 border-slate-800/90'
                       }`}
                     >
                       {/* Section Header */}
-                      <div className="p-4 sm:p-5 bg-slate-950/70 rounded-t-3xl border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="p-4 sm:p-5 bg-slate-950/70 rounded-t-3xl border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                         <div className="flex-1 min-w-0 space-y-2">
                           <div className="flex flex-wrap items-center gap-2">
+                            {/* Clickable Stage Status Pill ("Where I am right now") */}
+                            <div className="relative" data-roadmap-menu>
+                              <button
+                                type="button"
+                                onClick={() => toggleMenu(`stage-status:${stage.id}`)}
+                                title="Set stage status (Active · You are here, Up Next, or Done)"
+                                className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-extrabold transition-colors ${STAGE_STATUS_META[stageStatus].pillCls}`}
+                              >
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${STAGE_STATUS_META[stageStatus].dotCls}`}
+                                />
+                                <span>{STAGE_STATUS_META[stageStatus].shortLabel}</span>
+                                <ChevronDown className="w-3 h-3 opacity-70" />
+                              </button>
+
+                              {openMenuId === `stage-status:${stage.id}` && (
+                                <div className="absolute left-0 mt-1.5 w-56 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                                  {(['active', 'up_next', 'done'] as StrategyStageStatus[]).map(st => {
+                                    const meta = STAGE_STATUS_META[st];
+                                    const selected = stageStatus === st;
+                                    return (
+                                      <button
+                                        key={st}
+                                        type="button"
+                                        onClick={() => {
+                                          updateStage(stage.id, {
+                                            stageStatus: st,
+                                            gatePassed: st === 'done',
+                                            gatePassedAt: st === 'done' ? todayDate : undefined
+                                          });
+                                          closeMenus();
+                                        }}
+                                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                                          selected
+                                            ? 'bg-slate-800 text-slate-100'
+                                            : 'text-slate-300 hover:bg-slate-800/70'
+                                        }`}
+                                      >
+                                        <span className="flex items-center space-x-2">
+                                          <span className={`w-2 h-2 rounded-full ${meta.dotCls}`} />
+                                          <span>{meta.label}</span>
+                                        </span>
+                                        {selected && <Check className="w-3.5 h-3.5 text-amber-400" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
                             {/* Plain-English Mode Switcher: Actions ⇄ Steps (1 → 2 → 3) ⇄ Brainstorm on Paper */}
                             <div
                               className="inline-flex items-center p-0.5 rounded-xl bg-slate-900 border border-slate-800"
@@ -2780,24 +3012,57 @@ export const StrategyRoadmapsView: React.FC = () => {
                               })}
                             </div>
 
-                            {mode !== 'notes' && (
+                            {mode !== 'notes' && totalGoals > 0 && (
                               <span className="font-mono text-[11px] font-bold text-slate-400">
                                 {completedGoals}/{totalGoals} done
                               </span>
                             )}
                           </div>
 
-                          <input
-                            type="text"
-                            value={stage.title}
-                            onChange={e => updateStage(stage.id, { title: e.target.value })}
-                            placeholder="Section title..."
-                            className="w-full bg-transparent text-base sm:text-lg font-extrabold text-slate-100 focus:outline-none focus:bg-slate-900 rounded-lg px-2 -mx-2 py-0.5 transition-colors"
-                          />
+                          <div className="space-y-0.5">
+                            <input
+                              type="text"
+                              value={stage.title}
+                              onChange={e => updateStage(stage.id, { title: e.target.value })}
+                              placeholder="Section title..."
+                              className="w-full bg-transparent text-lg sm:text-xl font-extrabold text-slate-100 focus:outline-none focus:bg-slate-900 rounded-lg px-2 -mx-2 py-0.5 transition-colors"
+                            />
+                            <input
+                              type="text"
+                              value={stage.stageGoal || ''}
+                              onChange={e => updateStage(stage.id, { stageGoal: e.target.value })}
+                              placeholder="What does this stage achieve? (optional 1-line purpose)..."
+                              className="w-full bg-transparent hover:bg-slate-900/50 focus:bg-slate-900 text-xs sm:text-sm text-slate-400 focus:text-slate-200 placeholder-slate-600 rounded-lg px-2 -mx-2 py-0.5 focus:outline-none transition-colors"
+                            />
+                          </div>
                         </div>
 
-                        {/* Clean Section Controls: Collapse Chevron + ONE ⋯ Section Menu */}
-                        <div className="flex items-center space-x-1.5 self-end lg:self-center shrink-0">
+                        {/* Clean Section Controls: Persistent Notes Toggle + Collapse Chevron + ONE ⋯ Section Menu */}
+                        <div className="flex items-center space-x-1.5 self-end lg:self-start shrink-0">
+                          {mode !== 'notes' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
+                                setOpenStageNotesIds(prev => ({ ...prev, [stage.id]: !stageNotesOpen }));
+                              }}
+                              title="Open stage thinking & context notes right alongside your steps"
+                              className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                                stageNotesOpen
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                  : hasStageNotes
+                                  ? 'bg-slate-900 text-amber-300/90 border-amber-500/30 hover:bg-slate-800'
+                                  : 'bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border-slate-800'
+                              }`}
+                            >
+                              <StickyNote className="w-3.5 h-3.5" />
+                              <span>Notes</span>
+                              {hasStageNotes && !stageNotesOpen && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                              )}
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() =>
@@ -2832,21 +3097,53 @@ export const StrategyRoadmapsView: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setOpenDetailsStageIds(prev => ({ ...prev, [stage.id]: !detailsOpen }));
+                                    setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
+                                    setOpenStageFrameIds(prev => ({ ...prev, [stage.id]: !openStageFrameIds[stage.id] }));
                                     closeMenus();
                                   }}
-                                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                  className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
                                 >
-                                  <span className="flex items-center space-x-2">
-                                    <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
-                                    <span>{detailsOpen ? 'Hide Optional Details' : 'Optional Details'}</span>
-                                  </span>
-                                  {legacyFieldsCount > 0 && (
-                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px]">
-                                      {legacyFieldsCount}
-                                    </span>
-                                  )}
+                                  <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                                  <span>Now → Target State</span>
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
+                                    setOpenStageDoneIds(prev => ({ ...prev, [stage.id]: !openStageDoneIds[stage.id] }));
+                                    closeMenus();
+                                  }}
+                                  className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                >
+                                  <Target className="w-3.5 h-3.5 text-amber-400" />
+                                  <span>Done Criterion</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCollapsedStageIds(prev => ({ ...prev, [stage.id]: false }));
+                                    setOpenStageBoundaryIds(prev => ({ ...prev, [stage.id]: !openStageBoundaryIds[stage.id] }));
+                                    closeMenus();
+                                  }}
+                                  className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                >
+                                  <Ban className="w-3.5 h-3.5 text-orange-400" />
+                                  <span>Boundary / Not Now</span>
+                                </button>
+                                {hasLegacyExtra && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenDetailsStageIds(prev => ({ ...prev, [stage.id]: !detailsOpen }));
+                                      closeMenus();
+                                    }}
+                                    className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 transition-colors"
+                                  >
+                                    <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                                    <span>{detailsOpen ? 'Hide Legacy Notes' : 'Show Legacy Notes'}</span>
+                                  </button>
+                                )}
+                                <div className="my-1 border-t border-slate-800" />
                                 <button
                                   type="button"
                                   disabled={idx === 0}
@@ -2892,6 +3189,112 @@ export const StrategyRoadmapsView: React.FC = () => {
                       {/* Section Body */}
                       {!isCollapsed && (
                         <div className="p-4 sm:p-5 space-y-4">
+                          {/* Optional Now → Target Framing Strip (Only visible when filled or toggled open) */}
+                          {frameOpen && (
+                            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-stretch gap-2.5 p-3 rounded-2xl bg-slate-950/75 border border-slate-800/90">
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between">
+                                  <span className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                                    <MapPin className="w-3 h-3 text-slate-400" />
+                                    <span>Starting Point (Now)</span>
+                                  </span>
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  value={stage.startingState || ''}
+                                  onChange={e => updateStage(stage.id, { startingState: e.target.value })}
+                                  placeholder="Where things stand entering this stage..."
+                                  className="w-full bg-slate-900/70 border border-slate-800 focus:border-slate-600 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y leading-relaxed"
+                                />
+                              </div>
+                              <div className="hidden md:flex items-center justify-center pt-4 text-slate-600">
+                                <ArrowRight className="w-4 h-4" />
+                              </div>
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between">
+                                  <span className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                                    <Target className="w-3 h-3 text-emerald-400" />
+                                    <span>Target State (After)</span>
+                                  </span>
+                                  {!hasFrame && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setOpenStageFrameIds(prev => ({ ...prev, [stage.id]: false }))
+                                      }
+                                      className="text-slate-500 hover:text-slate-300"
+                                      title="Hide empty Now → Target"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  value={stage.targetState || ''}
+                                  onChange={e => updateStage(stage.id, { targetState: e.target.value })}
+                                  placeholder="What reality looks like once this stage is done..."
+                                  className="w-full bg-slate-900/70 border border-emerald-500/25 focus:border-emerald-500/50 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y leading-relaxed"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Persistent Stage Thinking / Context Notes (Available alongside Steps & Actions!) */}
+                          {mode !== 'notes' && (stageNotesOpen ? (
+                            <div className="p-3.5 rounded-2xl bg-amber-500/5 border border-amber-500/25 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                                  <StickyNote className="w-3.5 h-3.5" />
+                                  <span>Stage Context &amp; Thinking Notes</span>
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <DictateButton
+                                    continuous
+                                    size="xs"
+                                    label="Dictate"
+                                    title="Dictate stage notes & thinking"
+                                    onTranscript={text => {
+                                      const prev = stage.stageNotes || '';
+                                      updateStage(stage.id, {
+                                        stageNotes: prev.trim() ? `${prev.trim()}\n${text}` : text
+                                      });
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOpenStageNotesIds(prev => ({ ...prev, [stage.id]: false }))
+                                    }
+                                    className="px-2 py-0.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                                  >
+                                    Collapse
+                                  </button>
+                                </div>
+                              </div>
+                              <textarea
+                                rows={3}
+                                value={stage.stageNotes || ''}
+                                onChange={e => updateStage(stage.id, { stageNotes: e.target.value })}
+                                placeholder="Write context, principles, rough paper notes, or reasoning right alongside your steps..."
+                                className="w-full bg-slate-950/85 border border-slate-800 focus:border-amber-500/45 rounded-xl p-3 text-xs sm:text-sm text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
+                              />
+                            </div>
+                          ) : hasStageNotes ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenStageNotesIds(prev => ({ ...prev, [stage.id]: true }))
+                              }
+                              className="w-full text-left flex items-start space-x-2.5 px-3.5 py-2.5 rounded-2xl bg-amber-500/5 hover:bg-amber-500/10 border border-amber-500/20 transition-colors"
+                            >
+                              <StickyNote className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                              <span className="text-xs text-slate-300 line-clamp-2 flex-1">
+                                {stage.stageNotes}
+                              </span>
+                              <span className="text-[10px] font-bold text-amber-300 shrink-0">Edit</span>
+                            </button>
+                          ) : null)}
                           {mode === 'notes' ? (
                             <div className="space-y-3">
                               <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-violet-500/10 border border-violet-500/35">
@@ -2962,17 +3365,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                             </div>
                           ) : (
                             <div className="space-y-3">
-                              <p className="text-[11px] text-slate-500">
-                                {mode === 'steps'
-                                  ? 'Logical sequence (1 → 2 → 3) — no dates or timelines here. Fork any step into Parallel Branches with collapsible dropdowns that converge at the next step.'
-                                  : 'Unrelated actions leading to the same outcome — order does not matter. Flip to Chronological Steps anytime as the path gets clearer.'}
-                              </p>
-
-                              {stage.proximalGoals.length === 0 ? (
-                                <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/50 p-4 text-center text-xs text-slate-500">
-                                  No {mode === 'steps' ? 'steps' : 'actions'} yet — type one below or paste a multi-line list from paper.
-                                </div>
-                              ) : (
+                              {stage.proximalGoals.length > 0 && (
                                 <div className={mode === 'steps' ? 'space-y-0' : 'space-y-2'}>
                                   {stage.proximalGoals.map((goal, gIdx) => {
                                     const inWeek = isGoalInActiveWeek(goal.text, goal.id);
@@ -3006,15 +3399,27 @@ export const StrategyRoadmapsView: React.FC = () => {
                                       hasBranches && totalBranchItems > 0 && doneBranchItems === totalBranchItems;
                                     const doneSubs = subs.filter(s => s.completed).length;
 
+                                    const isFocusedStep = activeFocusGoalId === goal.id;
+                                    const hasRichNote = Boolean(goal.note?.trim());
+                                    const hasCondition = Boolean(goal.condition?.trim());
+                                    const hasRisk = Boolean(goal.riskOrUnknown?.trim());
+                                    const stepResources = goal.resources || [];
+                                    const hasStepDetails =
+                                      hasRichNote || hasCondition || hasRisk || stepResources.length > 0;
+                                    const stepDetailOpen = Boolean(openStepDetailIds[goal.id]);
+                                    const resDraft = resourceDrafts[goal.id] || { label: '', url: '' };
+
                                     return (
                                       <React.Fragment key={goal.id}>
                                         <div
                                           id={`roadmap_goal_${goal.id}`}
-                                          className={`rounded-2xl border transition-colors ${
+                                          className={`rounded-2xl border transition-all ${
                                             goal.needsPaper
                                               ? 'bg-violet-500/8 border-violet-400/50 shadow-sm shadow-violet-500/10'
                                               : goal.completed || allBranchesDone
                                               ? 'bg-emerald-500/5 border-emerald-500/25'
+                                              : isFocusedStep
+                                              ? 'bg-amber-500/[0.06] border-amber-400/50 shadow-md shadow-amber-500/10'
                                               : hasBranches
                                               ? 'bg-slate-950/90 border-cyan-500/35 hover:border-cyan-500/50'
                                               : 'bg-slate-950/85 border-slate-800 hover:border-slate-700'
@@ -3036,6 +3441,8 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                 className={`w-6 h-6 rounded-lg font-mono text-[11px] font-extrabold flex items-center justify-center shrink-0 transition-all ${
                                                   isGoalEffectivelyDone(goal)
                                                     ? 'bg-emerald-500 text-slate-950'
+                                                    : isFocusedStep
+                                                    ? 'bg-amber-400 text-slate-950 shadow-sm shadow-amber-400/40'
                                                     : hasBranches
                                                     ? 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/50'
                                                     : 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35'
@@ -3119,6 +3526,79 @@ export const StrategyRoadmapsView: React.FC = () => {
 
                                             {/* Active Status Pills ONLY when set (keeps every row calm & readable) */}
                                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                              {isFocusedStep && (
+                                                <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-200 border border-amber-400/45 text-[10px] font-extrabold uppercase tracking-wider">
+                                                  <Crosshair className="w-2.5 h-2.5" />
+                                                  <span>{goal.isCurrentFocus ? 'Focus' : 'Next'}</span>
+                                                </span>
+                                              )}
+
+                                              {/* Compact clickable richness indicators (only shown when filled!) */}
+                                              {hasRichNote && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setOpenStepDetailIds(prev => ({
+                                                      ...prev,
+                                                      [goal.id]: !stepDetailOpen
+                                                    }))
+                                                  }
+                                                  title="View/edit step note"
+                                                  className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-slate-900 text-slate-300 border border-slate-700 hover:border-amber-500/40 text-[11px] font-bold transition-colors"
+                                                >
+                                                  <StickyNote className="w-3 h-3 text-amber-400" />
+                                                  <span>Note</span>
+                                                </button>
+                                              )}
+                                              {hasCondition && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setOpenStepDetailIds(prev => ({
+                                                      ...prev,
+                                                      [goal.id]: !stepDetailOpen
+                                                    }))
+                                                  }
+                                                  title={`Condition: ${goal.condition}`}
+                                                  className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-amber-500/12 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 text-[11px] font-bold transition-colors"
+                                                >
+                                                  <Zap className="w-3 h-3" />
+                                                  <span>If/Then</span>
+                                                </button>
+                                              )}
+                                              {hasRisk && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setOpenStepDetailIds(prev => ({
+                                                      ...prev,
+                                                      [goal.id]: !stepDetailOpen
+                                                    }))
+                                                  }
+                                                  title={`Risk / Unknown: ${goal.riskOrUnknown}`}
+                                                  className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-rose-500/12 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 text-[11px] font-bold transition-colors"
+                                                >
+                                                  <AlertTriangle className="w-3 h-3" />
+                                                  <span>Risk</span>
+                                                </button>
+                                              )}
+                                              {stepResources.length > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setOpenStepDetailIds(prev => ({
+                                                      ...prev,
+                                                      [goal.id]: !stepDetailOpen
+                                                    }))
+                                                  }
+                                                  title="View/edit attached links & resources"
+                                                  className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-sky-500/12 text-sky-300 border border-sky-500/30 hover:bg-sky-500/20 text-[11px] font-bold transition-colors"
+                                                >
+                                                  <Link2 className="w-3 h-3" />
+                                                  <span>{stepResources.length}</span>
+                                                </button>
+                                              )}
+
                                               {goal.needsPaper && (
                                                 <button
                                                   type="button"
@@ -3230,6 +3710,45 @@ export const StrategyRoadmapsView: React.FC = () => {
 
                                                 {openMenuId === `step:${goal.id}` && (
                                                   <div className="absolute right-0 mt-1.5 w-64 bg-slate-900 border border-slate-700 rounded-2xl p-1.5 shadow-2xl z-50 space-y-0.5">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setOpenStepDetailIds(prev => ({
+                                                          ...prev,
+                                                          [goal.id]: !stepDetailOpen
+                                                        }));
+                                                        closeMenus();
+                                                      }}
+                                                      className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-slate-200 hover:bg-slate-800 transition-colors"
+                                                    >
+                                                      <StickyNote className="w-3.5 h-3.5 text-amber-400" />
+                                                      <span>
+                                                        {stepDetailOpen
+                                                          ? 'Hide step notes & details'
+                                                          : hasStepDetails
+                                                          ? 'Edit notes, links, if/then, risk'
+                                                          : 'Add note, links, if/then, risk'}
+                                                      </span>
+                                                    </button>
+
+                                                    {!isGoalEffectivelyDone(goal) && (
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          toggleGoalCurrentFocus(stage.id, goal.id);
+                                                          closeMenus();
+                                                        }}
+                                                        className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl text-xs font-bold text-amber-300 hover:bg-amber-500/10 transition-colors"
+                                                      >
+                                                        <Crosshair className="w-3.5 h-3.5" />
+                                                        <span>
+                                                          {goal.isCurrentFocus
+                                                            ? 'Unpin current focus'
+                                                            : 'Pin as current focus'}
+                                                        </span>
+                                                      </button>
+                                                    )}
+
                                                     {!hasBranches && (
                                                       <button
                                                         type="button"
@@ -3407,6 +3926,191 @@ export const StrategyRoadmapsView: React.FC = () => {
                                               </div>
                                             </div>
                                           </div>
+
+                                          {/* Expandable Step Detail Drawer (Notes, If/Then Condition, Risks/Unknowns, Links/Resources) */}
+                                          {stepDetailOpen && (
+                                            <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-800/70 bg-slate-950/70 space-y-3 rounded-b-2xl">
+                                              {/* Multi-line Thinking / Note */}
+                                              <div className="space-y-1">
+                                                <div className="flex items-center justify-between">
+                                                  <label className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                                                    <StickyNote className="w-3 h-3 text-amber-400" />
+                                                    <span>Step Notes &amp; Thinking</span>
+                                                  </label>
+                                                  <div className="flex items-center gap-1.5">
+                                                    <DictateButton
+                                                      size="xs"
+                                                      title="Dictate notes for this step"
+                                                      onTranscript={text => {
+                                                        const prev = (goal.note || '').trim();
+                                                        updateGoalInStage(stage.id, goal.id, {
+                                                          note: prev ? `${prev}\n${text}` : text
+                                                        });
+                                                      }}
+                                                    />
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setOpenStepDetailIds(prev => ({
+                                                          ...prev,
+                                                          [goal.id]: false
+                                                        }))
+                                                      }
+                                                      className="text-[11px] font-bold text-slate-500 hover:text-slate-200 px-1.5 py-0.5 rounded hover:bg-slate-800"
+                                                    >
+                                                      Done
+                                                    </button>
+                                                  </div>
+                                                </div>
+                                                <textarea
+                                                  rows={3}
+                                                  value={goal.note || ''}
+                                                  onChange={e =>
+                                                    updateGoalInStage(stage.id, goal.id, {
+                                                      note: e.target.value
+                                                    })
+                                                  }
+                                                  placeholder="Write the reasoning, how-to details, or full explanation from paper..."
+                                                  className="w-full bg-slate-900/90 border border-slate-800 focus:border-amber-500/45 rounded-xl p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
+                                                />
+                                              </div>
+
+                                              {/* If/Then Condition + Risk/Unknown */}
+                                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                                <div className="space-y-1">
+                                                  <label className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-400">
+                                                    <Zap className="w-3 h-3" />
+                                                    <span>If / Then or Condition</span>
+                                                  </label>
+                                                  <input
+                                                    type="text"
+                                                    value={goal.condition || ''}
+                                                    onChange={e =>
+                                                      updateGoalInStage(stage.id, goal.id, {
+                                                        condition: e.target.value
+                                                      })
+                                                    }
+                                                    placeholder="e.g. If conversion < 10%, rewrite offer before scaling..."
+                                                    className="w-full bg-slate-900/90 border border-slate-800 focus:border-amber-500/45 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
+                                                  />
+                                                </div>
+                                                <div className="space-y-1">
+                                                  <label className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-400">
+                                                    <AlertTriangle className="w-3 h-3" />
+                                                    <span>Unknown / Risk</span>
+                                                  </label>
+                                                  <input
+                                                    type="text"
+                                                    value={goal.riskOrUnknown || ''}
+                                                    onChange={e =>
+                                                      updateGoalInStage(stage.id, goal.id, {
+                                                        riskOrUnknown: e.target.value
+                                                      })
+                                                    }
+                                                    placeholder="e.g. Not sure if API allows batch sync yet..."
+                                                    className="w-full bg-slate-900/90 border border-slate-800 focus:border-rose-500/45 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
+                                                  />
+                                                </div>
+                                              </div>
+
+                                              {/* Links & Resources */}
+                                              <div className="space-y-1.5">
+                                                <label className="inline-flex items-center space-x-1.5 text-[10px] font-extrabold uppercase tracking-wider text-sky-400">
+                                                  <Link2 className="w-3 h-3" />
+                                                  <span>Links &amp; Resources</span>
+                                                </label>
+                                                {stepResources.length > 0 && (
+                                                  <div className="flex flex-wrap gap-1.5">
+                                                    {stepResources.map(res => (
+                                                      <div
+                                                        key={res.id}
+                                                        className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs text-sky-200"
+                                                      >
+                                                        {res.url ? (
+                                                          <a
+                                                            href={res.url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="inline-flex items-center space-x-1 hover:underline font-bold"
+                                                          >
+                                                            <span>{res.label}</span>
+                                                            <ExternalLink className="w-3 h-3 opacity-75" />
+                                                          </a>
+                                                        ) : (
+                                                          <span className="font-bold">{res.label}</span>
+                                                        )}
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            handleRemoveResourceFromGoal(
+                                                              stage.id,
+                                                              goal.id,
+                                                              res.id
+                                                            )
+                                                          }
+                                                          className="text-sky-400/70 hover:text-rose-400"
+                                                          title="Remove link"
+                                                        >
+                                                          <X className="w-3 h-3" />
+                                                        </button>
+                                                      </div>
+                                                    ))}
+                                                  </div>
+                                                )}
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <input
+                                                    type="text"
+                                                    value={resDraft.label}
+                                                    onChange={e =>
+                                                      setResourceDrafts(prev => ({
+                                                        ...prev,
+                                                        [goal.id]: {
+                                                          ...resDraft,
+                                                          label: e.target.value
+                                                        }
+                                                      }))
+                                                    }
+                                                    onKeyDown={e => {
+                                                      if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        handleAddResourceToGoal(stage.id, goal.id);
+                                                      }
+                                                    }}
+                                                    placeholder="Label (e.g. Figma spec, Pricing sheet)..."
+                                                    className="flex-1 min-w-[140px] bg-slate-900 border border-slate-800 focus:border-sky-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
+                                                  />
+                                                  <input
+                                                    type="text"
+                                                    value={resDraft.url}
+                                                    onChange={e =>
+                                                      setResourceDrafts(prev => ({
+                                                        ...prev,
+                                                        [goal.id]: {
+                                                          ...resDraft,
+                                                          url: e.target.value
+                                                        }
+                                                      }))
+                                                    }
+                                                    onKeyDown={e => {
+                                                      if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        handleAddResourceToGoal(stage.id, goal.id);
+                                                      }
+                                                    }}
+                                                    placeholder="https://... (optional)"
+                                                    className="flex-1 min-w-[160px] bg-slate-900 border border-slate-800 focus:border-sky-500/45 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
+                                                  />
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleAddResourceToGoal(stage.id, goal.id)}
+                                                    className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-xs font-bold shrink-0"
+                                                  >
+                                                    + Link
+                                                  </button>
+                                                </div>
+                                              </div>
+                                            </div>
+                                          )}
 
                                           {/* Optional 1-line Paper Flag Note (shown when flagged & note exists or toggled open) */}
                                           {goal.needsPaper &&
@@ -4387,11 +5091,27 @@ export const StrategyRoadmapsView: React.FC = () => {
                                         </div>
 
                                         {/* Chronological Flow Connector between steps */}
-                                        {mode === 'steps' && gIdx < stage.proximalGoals.length - 1 && (
-                                          <div className="flex items-center pl-5 py-1">
+                                        {mode === 'steps' && (
+                                          <div className="flex items-center pl-5 py-0.5">
                                             <div className="flex flex-col items-center">
-                                              <div className="w-0.5 h-2.5 bg-cyan-500/35" />
-                                              <ArrowDown className="w-3 h-3 text-cyan-500/60 -mt-0.5" />
+                                              <div
+                                                className={`w-0.5 h-3 ${
+                                                  isGoalEffectivelyDone(goal)
+                                                    ? 'bg-emerald-500/50'
+                                                    : isFocusedStep
+                                                    ? 'bg-amber-400/60'
+                                                    : 'bg-cyan-500/30'
+                                                }`}
+                                              />
+                                              {gIdx < stage.proximalGoals.length - 1 && (
+                                                <ArrowDown
+                                                  className={`w-3 h-3 -mt-0.5 ${
+                                                    isGoalEffectivelyDone(goal)
+                                                      ? 'text-emerald-400/70'
+                                                      : 'text-cyan-500/60'
+                                                  }`}
+                                                />
+                                              )}
                                             </div>
                                           </div>
                                         )}
@@ -4401,11 +5121,18 @@ export const StrategyRoadmapsView: React.FC = () => {
                                 </div>
                               )}
 
-                              {/* Quick Add (Supports typing 1 item OR pasting multi-line paper list!) */}
+                              {/* Inline Spine Quick-Add Node (flows directly off the last step — zero dead empty box!) */}
                               <form
                                 onSubmit={e => handleAddProximalGoal(stage.id, e)}
-                                className="flex flex-wrap items-center gap-2 pt-1"
+                                className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-slate-800/90 hover:border-slate-700 focus-within:border-amber-500/50 bg-slate-950/60 px-3 py-2 transition-colors"
                               >
+                                {mode === 'steps' ? (
+                                  <span className="w-6 h-6 rounded-lg border border-dashed border-cyan-500/40 text-cyan-400/70 font-mono text-[11px] font-extrabold flex items-center justify-center shrink-0">
+                                    {stage.proximalGoals.length + 1}
+                                  </span>
+                                ) : (
+                                  <Plus className="w-4 h-4 text-amber-400/70 shrink-0" />
+                                )}
                                 <input
                                   type="text"
                                   value={goalDrafts[stage.id] || ''}
@@ -4421,12 +5148,13 @@ export const StrategyRoadmapsView: React.FC = () => {
                                   }}
                                   placeholder={
                                     mode === 'steps'
-                                      ? `Add Step #${stage.proximalGoals.length + 1} (or paste a multi-line list)...`
-                                      : 'Add an action leading to the outcome (or paste a multi-line list)...'
+                                      ? `Add Step #${stage.proximalGoals.length + 1} — or paste a multi-line list from paper...`
+                                      : 'Add an action leading to the outcome — or paste a multi-line list...'
                                   }
-                                  className="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none"
+                                  className="flex-1 min-w-[200px] bg-transparent py-1 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
                                 />
                                 <DictateButton
+                                  size="xs"
                                   title="Dictate step or action with voice"
                                   onTranscript={text =>
                                     setGoalDrafts(prev => ({
@@ -4439,7 +5167,7 @@ export const StrategyRoadmapsView: React.FC = () => {
                                 />
                                 <button
                                   type="submit"
-                                  className="inline-flex items-center space-x-1 px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-extrabold transition-colors shrink-0"
+                                  className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-extrabold transition-colors shrink-0"
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                   <span>{mode === 'steps' ? 'Add Step' : 'Add Action'}</span>
@@ -4449,69 +5177,155 @@ export const StrategyRoadmapsView: React.FC = () => {
                                     type="button"
                                     onClick={() => handleAddParallelStep(stage.id)}
                                     title="Insert a chronological step containing parallel branches that all converge to the next step"
-                                    className="inline-flex items-center space-x-1 px-3.5 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-extrabold transition-colors shrink-0"
+                                    className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-extrabold transition-colors shrink-0"
                                   >
                                     <GitBranch className="w-3.5 h-3.5" />
-                                    <span>Parallel Step</span>
+                                    <span>Parallel</span>
                                   </button>
                                 )}
                               </form>
                             </div>
                           )}
 
-                          {/* Optional Extra / Legacy Details Drawer (Hidden unless opened — preserves all legacy fields) */}
-                          {detailsOpen && (
-                            <div className="pt-4 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 gap-3">
-                              <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
-                                <label className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 block">
-                                  Done / Completion Criterion (Optional)
-                                </label>
-                                <textarea
-                                  rows={2}
-                                  value={stage.gateCriterion}
-                                  onChange={e => updateStage(stage.id, { gateCriterion: e.target.value })}
-                                  placeholder="How do you know this section is truly complete?"
-                                  className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y"
-                                />
-                              </div>
-                              <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
-                                <label className="text-[10px] font-extrabold uppercase tracking-wider text-orange-400 block">
-                                  Boundary / Not Now (Optional)
-                                </label>
-                                <textarea
-                                  rows={2}
-                                  value={stage.notPossibleUntil}
-                                  onChange={e => updateStage(stage.id, { notPossibleUntil: e.target.value })}
-                                  placeholder="What is off-limits or deferred until this works?"
-                                  className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y"
-                                />
-                              </div>
-                              {(stage.whatItLooksLike.trim() || stage.dayInALife.trim()) && (
-                                <>
-                                  <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
-                                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                                      Observable Reality Notes
+                          {/* Progressive Blueprint Blocks: Done Criterion & Boundary (ONLY shown when filled or opened!) */}
+                          {(doneCritOpen || boundaryOpen) && (
+                            <div className="pt-3 border-t border-slate-800/70 grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {doneCritOpen && (
+                                <div className="rounded-2xl bg-slate-950/80 border border-amber-500/20 p-3.5 space-y-1.5">
+                                  <div className="flex items-center justify-between">
+                                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">
+                                      Done / Completion Criterion
                                     </label>
-                                    <textarea
-                                      rows={3}
-                                      value={stage.whatItLooksLike}
-                                      onChange={e => updateStage(stage.id, { whatItLooksLike: e.target.value })}
-                                      className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none resize-y"
-                                    />
+                                    {!hasDoneCrit && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setOpenStageDoneIds(prev => ({ ...prev, [stage.id]: false }))
+                                        }
+                                        className="text-slate-500 hover:text-slate-300"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
                                   </div>
-                                  <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
-                                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">
-                                      Day in a Life (Legacy)
-                                    </label>
-                                    <textarea
-                                      rows={3}
-                                      value={stage.dayInALife}
-                                      onChange={e => updateStage(stage.id, { dayInALife: e.target.value })}
-                                      className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none resize-y"
-                                    />
-                                  </div>
-                                </>
+                                  <textarea
+                                    rows={2}
+                                    value={stage.gateCriterion}
+                                    onChange={e => updateStage(stage.id, { gateCriterion: e.target.value })}
+                                    placeholder="How do you know this stage is truly complete?"
+                                    className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y"
+                                  />
+                                </div>
                               )}
+                              {boundaryOpen && (
+                                <div className="rounded-2xl bg-slate-950/80 border border-orange-500/20 p-3.5 space-y-1.5">
+                                  <div className="flex items-center justify-between">
+                                    <label className="text-[10px] font-extrabold uppercase tracking-wider text-orange-400">
+                                      Boundary / Not Now
+                                    </label>
+                                    {!hasBoundary && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setOpenStageBoundaryIds(prev => ({ ...prev, [stage.id]: false }))
+                                        }
+                                        className="text-slate-500 hover:text-slate-300"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    value={stage.notPossibleUntil}
+                                    onChange={e => updateStage(stage.id, { notPossibleUntil: e.target.value })}
+                                    placeholder="What is off-limits or deferred until this works?"
+                                    className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none resize-y"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Quiet Ghost Quick-Add Pills for Unopened Framing Blocks (zero empty boxes!) */}
+                          {(!frameOpen || (!stageNotesOpen && !hasStageNotes && mode !== 'notes') || !doneCritOpen || !boundaryOpen) && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              {!frameOpen && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenStageFrameIds(prev => ({ ...prev, [stage.id]: true }))
+                                  }
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-xl bg-slate-950/60 hover:bg-slate-800 text-slate-500 hover:text-emerald-300 border border-slate-800/80 hover:border-emerald-500/30 text-[11px] font-bold transition-colors"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Now → Target</span>
+                                </button>
+                              )}
+                              {!stageNotesOpen && !hasStageNotes && mode !== 'notes' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenStageNotesIds(prev => ({ ...prev, [stage.id]: true }))
+                                  }
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-xl bg-slate-950/60 hover:bg-slate-800 text-slate-500 hover:text-amber-300 border border-slate-800/80 hover:border-amber-500/30 text-[11px] font-bold transition-colors"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Context Notes</span>
+                                </button>
+                              )}
+                              {!doneCritOpen && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenStageDoneIds(prev => ({ ...prev, [stage.id]: true }))
+                                  }
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-xl bg-slate-950/60 hover:bg-slate-800 text-slate-500 hover:text-amber-300 border border-slate-800/80 hover:border-amber-500/30 text-[11px] font-bold transition-colors"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Done Criterion</span>
+                                </button>
+                              )}
+                              {!boundaryOpen && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenStageBoundaryIds(prev => ({ ...prev, [stage.id]: true }))
+                                  }
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-xl bg-slate-950/60 hover:bg-slate-800 text-slate-500 hover:text-orange-300 border border-slate-800/80 hover:border-orange-500/30 text-[11px] font-bold transition-colors"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Boundary / Not Now</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Legacy Extra Details Drawer (Only shown if explicitly opened from ⋯ menu) */}
+                          {detailsOpen && hasLegacyExtra && (
+                            <div className="pt-3 border-t border-slate-800/70 grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
+                                <label className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                                  Observable Reality Notes
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={stage.whatItLooksLike}
+                                  onChange={e => updateStage(stage.id, { whatItLooksLike: e.target.value })}
+                                  className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none resize-y"
+                                />
+                              </div>
+                              <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5">
+                                <label className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">
+                                  Day in a Life (Legacy)
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={stage.dayInALife}
+                                  onChange={e => updateStage(stage.id, { dayInALife: e.target.value })}
+                                  className="w-full bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none resize-y"
+                                />
+                              </div>
                             </div>
                           )}
                         </div>
