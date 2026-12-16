@@ -621,7 +621,9 @@ export interface SystemFlagOccurrence {
 
 export interface SystemFlagEntry {
   id: string;
+  feature?: string;                   // Explicit app feature that feels off (e.g. "Roadmaps", "Daily Review", "Checklist")
   whatFeelsOff: string;               // Raw felt signal — what feels off/wrong in the system itself
+  proposedUpdate?: string;            // Actionable app update to make (optional — can be filled later)
   doingWhat?: string;                 // Optional 1-liner: what you were doing when it felt off
   severity: SystemFlagSeverity;
   status: SystemFlagStatus;

@@ -2,8 +2,8 @@ import React, { Suspense, lazy, useState } from 'react';
 import { useStorage } from '../../context/StorageContext';
 import { getLevelCapabilities } from '../../lib/levelFeatures';
 import { loadProblemsLedgerView, loadSpreadsheetMatrixView } from '../../lib/chunkPrefetch';
-import { SystemFlagModal } from '../common/SystemFlagModal';
-import { AlertTriangle, Clock, Flag, LayoutDashboard, MapPin, Plus, Table } from 'lucide-react';
+import { SystemFlagModal, SystemFlagModalTab, inferFeatureFromFlag } from '../common/SystemFlagModal';
+import { AlertTriangle, Clock, Flag, LayoutDashboard, MapPin, Plus, Table, Wrench } from 'lucide-react';
 
 const SpreadsheetMatrixView = lazy(loadSpreadsheetMatrixView);
 const ProblemsLedgerView = lazy(loadProblemsLedgerView);
@@ -23,7 +23,7 @@ export const DashboardView: React.FC = () => {
   const canShowProblems = caps.problemsInboxLite;
 
   const [focus, setFocus] = useState<DashboardFocus>('both');
-  const [flagModalTab, setFlagModalTab] = useState<'capture' | 'ledger' | null>(null);
+  const [flagModalTab, setFlagModalTab] = useState<SystemFlagModalTab | null>(null);
 
   const openProblemsCount = problems.filter(p => p.status === 'open').length;
   const testingProblemsCount = problems.filter(p => p.status === 'testing').length;
@@ -114,10 +114,10 @@ export const DashboardView: React.FC = () => {
               </div>
               <div>
                 <h2 className="text-sm sm:text-base font-extrabold text-slate-100">
-                  System Signals — What Feels Off ({openSystemFlags.length} open)
+                  App Feels Off — Updates To Do ({openSystemFlags.length} pending)
                 </h2>
                 <p className="text-[11px] text-slate-400">
-                  Gut signals about LEGIO itself — captured with exact time &amp; context whenever something feels rigid, dishonest, or wrong.
+                  Record when any feature in LEGIO feels off → builds your prioritized list of app updates to make.
                 </p>
               </div>
             </div>
@@ -129,14 +129,15 @@ export const DashboardView: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 text-xs font-extrabold transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Flag New Signal</span>
+                <span>Record Feature Off</span>
               </button>
               <button
                 type="button"
-                onClick={() => setFlagModalTab('ledger')}
-                className="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-bold transition-colors"
+                onClick={() => setFlagModalTab('updates')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-extrabold transition-colors"
               >
-                Open Full Log ({systemFlags.length})
+                <Wrench className="w-3.5 h-3.5" />
+                <span>Updates To Do ({openSystemFlags.length})</span>
               </button>
             </div>
           </div>
@@ -161,25 +162,30 @@ export const DashboardView: React.FC = () => {
                   <button
                     key={flag.id}
                     type="button"
-                    onClick={() => setFlagModalTab('ledger')}
-                    className="text-left rounded-2xl bg-slate-950/85 hover:bg-slate-950 border border-slate-800 hover:border-rose-500/40 p-3.5 space-y-1.5 transition-colors"
+                    onClick={() => setFlagModalTab('updates')}
+                    className="text-left rounded-2xl bg-slate-950/85 hover:bg-slate-950 border border-slate-800 hover:border-amber-500/40 p-3.5 space-y-1.5 transition-colors"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
-                      <span
-                        className={`px-2 py-0.5 rounded-md font-extrabold uppercase border ${
-                          flag.severity === 'deeply_wrong'
-                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-200 border border-amber-500/35 font-extrabold">
+                          {inferFeatureFromFlag(flag)}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md font-extrabold uppercase border ${
+                            flag.severity === 'deeply_wrong'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                              : flag.severity === 'fighting_me'
+                              ? 'bg-orange-500/15 text-orange-300 border-orange-500/35'
+                              : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                          }`}
+                        >
+                          {flag.severity === 'deeply_wrong'
+                            ? 'Deeply Wrong'
                             : flag.severity === 'fighting_me'
-                            ? 'bg-orange-500/15 text-orange-300 border-orange-500/35'
-                            : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                        }`}
-                      >
-                        {flag.severity === 'deeply_wrong'
-                          ? 'Deeply Wrong'
-                          : flag.severity === 'fighting_me'
-                          ? 'Fighting Me'
-                          : 'Feels Off'}
-                      </span>
+                            ? 'Fighting Me'
+                            : 'Feels Off'}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1.5 text-slate-400">
                         {occs.length > 1 && (
                           <span className="font-mono font-bold text-amber-300">
@@ -192,17 +198,17 @@ export const DashboardView: React.FC = () => {
                         </span>
                       </div>
                     </div>
-                    <div className="text-xs sm:text-sm font-semibold text-slate-100 line-clamp-2">
+                    {flag.proposedUpdate ? (
+                      <div className="text-xs sm:text-sm font-bold text-amber-200 line-clamp-2">
+                        Update: {flag.proposedUpdate}
+                      </div>
+                    ) : null}
+                    <div className="text-xs text-slate-200 line-clamp-2">
                       {flag.whatFeelsOff}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-cyan-300/90">
                       <MapPin className="w-3 h-3 shrink-0" />
                       <span className="font-bold">{latest?.area || flag.area}</span>
-                      {(latest?.contextLine || flag.contextLine) && (
-                        <span className="text-slate-500 truncate">
-                          · {latest?.contextLine || flag.contextLine}
-                        </span>
-                      )}
                     </div>
                   </button>
                 );

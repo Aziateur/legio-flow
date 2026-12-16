@@ -30,6 +30,8 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
     activeTab, 
     setActiveTab, 
     setPlanningSubTab,
+    setReviewSubTab,
+    setSelectedWeekId,
     todayDate,
     setSelectedDate,
     selectedDate, 
@@ -457,7 +459,11 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                     setNotifDropdownOpen(!notifDropdownOpen);
                     setLevelDropdownOpen(false);
                   }}
-                  title={missingPlanAlerts.length > 0 ? `${missingPlanAlerts.length} missing plan reminder(s)` : 'All plans set'}
+                  title={
+                    missingPlanAlerts.length > 0
+                      ? `${missingPlanAlerts.length} missed plan/review flag(s) this week`
+                      : 'All plans & reviews up to date this week'
+                  }
                   className={`relative p-2 rounded-lg border transition-colors ${
                     missingPlanAlerts.length > 0
                       ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
@@ -473,10 +479,10 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                 </button>
 
                 {notifDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-80 bg-slate-900 border border-slate-800 rounded-2xl p-3 shadow-2xl z-50 space-y-2.5">
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-slate-900 border border-slate-800 rounded-2xl p-3 shadow-2xl z-50 space-y-2.5 max-h-[75vh] overflow-y-auto">
                     <div className="flex items-center justify-between px-1">
                       <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
-                        Plan Reminders
+                        This Week&apos;s Missed Plans &amp; Reviews
                       </span>
                       <button
                         type="button"
@@ -494,31 +500,63 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                     {missingPlanAlerts.length === 0 ? (
                       <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 flex items-center space-x-2">
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>Today's plan and this week's plan are both locked in!</span>
+                        <span>All plans and reviews for this week are caught up!</span>
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        {missingPlanAlerts.map((alert) => (
-                          <div
-                            key={alert.id}
-                            className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 space-y-2"
-                          >
-                            <div className="text-xs font-bold text-amber-400">{alert.title}</div>
-                            <p className="text-[11px] text-slate-400 leading-snug">{alert.message}</p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedDate(todayDate);
-                                setPlanningSubTab(alert.targetSubTab);
-                                setNotifDropdownOpen(false);
-                              }}
-                              className="w-full py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center space-x-1"
+                        {missingPlanAlerts.map((alert) => {
+                          const isReview = alert.kind === 'review';
+                          return (
+                            <div
+                              key={alert.id}
+                              className={`p-3 rounded-xl bg-slate-950 border space-y-2 ${
+                                isReview ? 'border-cyan-500/35' : 'border-amber-500/30'
+                              }`}
                             >
-                              <span>{alert.actionLabel}</span>
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ))}
+                              <div className="flex items-center justify-between gap-2">
+                                <div
+                                  className={`text-xs font-bold ${
+                                    isReview ? 'text-cyan-300' : 'text-amber-400'
+                                  }`}
+                                >
+                                  {alert.title}
+                                </div>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase border ${
+                                    isReview
+                                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  }`}
+                                >
+                                  {isReview ? 'Review' : 'Plan'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-400 leading-snug">{alert.message}</p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (alert.targetDate) setSelectedDate(alert.targetDate);
+                                  if (alert.targetWeekId) setSelectedWeekId(alert.targetWeekId);
+                                  setActiveTab(alert.targetMainTab);
+                                  if (alert.targetMainTab === 'review') {
+                                    setReviewSubTab(alert.targetSubTab);
+                                  } else {
+                                    setPlanningSubTab(alert.targetSubTab);
+                                  }
+                                  setNotifDropdownOpen(false);
+                                }}
+                                className={`w-full py-1.5 rounded-lg font-bold text-xs flex items-center justify-center space-x-1 ${
+                                  isReview
+                                    ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+                                    : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                                }`}
+                              >
+                                <span>{alert.actionLabel}</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

@@ -101,6 +101,8 @@ export const PlanningHub: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate:
   const {
     planningSubTab,
     setPlanningSubTab,
+    setActiveTab,
+    setReviewSubTab,
     weeklyPlans,
     saveWeeklyPlan,
     monthlyPlans,
@@ -843,38 +845,51 @@ export const PlanningHub: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate:
         </div>
       </div>
 
-      {/* Missing Plan Notification Banner (Day / Week Plan Reminder) */}
+      {/* Same-Week Missing Plans & Reviews Banner (strictly scoped to the current week) */}
       {!dismissedAlerts && missingPlanAlerts.length > 0 && (
         <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-lg">
             <div className="flex items-start sm:items-center space-x-3">
               <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 shrink-0">
                 <Bell className="w-4 h-4" />
               </div>
               <div className="space-y-0.5">
                 <div className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
-                  {missingPlanAlerts.map(a => a.title).join(' • ')}
+                  Missed This Week ({missingPlanAlerts.length})
                 </div>
                 <div className="text-xs text-slate-300">
-                  {missingPlanAlerts.map(a => a.message).join(' ')}
+                  {missingPlanAlerts.map(a => a.title).join(' • ')}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center space-x-2 shrink-0 self-end sm:self-center">
-              {missingPlanAlerts.map(alert => (
-                <button
-                  key={alert.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedDate(todayDate);
-                    setPlanningSubTab(alert.targetSubTab);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors shadow-sm"
-                >
-                  {alert.actionLabel}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end lg:self-center">
+              {missingPlanAlerts.map(alert => {
+                const isReview = alert.kind === 'review';
+                return (
+                  <button
+                    key={alert.id}
+                    type="button"
+                    onClick={() => {
+                      if (alert.targetDate) setSelectedDate(alert.targetDate);
+                      if (alert.targetWeekId) setSelectedWeekId(alert.targetWeekId);
+                      setActiveTab(alert.targetMainTab);
+                      if (alert.targetMainTab === 'review') {
+                        setReviewSubTab(alert.targetSubTab);
+                      } else {
+                        setPlanningSubTab(alert.targetSubTab);
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-sm ${
+                      isReview
+                        ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                    }`}
+                  >
+                    {alert.actionLabel}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => setDismissedAlerts(true)}

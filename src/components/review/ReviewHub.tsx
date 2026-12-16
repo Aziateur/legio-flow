@@ -245,6 +245,7 @@ export const ReviewHub: React.FC = () => {
   const { 
     reviewSubTab, 
     setReviewSubTab,
+    missingPlanAlerts,
     todayDate,
     selectedDate, 
     setSelectedDate, 
@@ -1738,6 +1739,53 @@ export const ReviewHub: React.FC = () => {
 
         </div>
       </div>
+
+      {/* Same-Week Missed Reviews & Plans Banner (strictly scoped to the current week) */}
+      {missingPlanAlerts.length > 0 && (
+        <div className="w-full max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-8 pt-2">
+          <div className="p-3.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shadow-lg">
+            <div className="flex items-start sm:items-center space-x-2.5">
+              <AlertTriangle className="w-4 h-4 text-cyan-300 shrink-0 mt-0.5 sm:mt-0" />
+              <div className="space-y-0.5">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
+                  Flagged This Week ({missingPlanAlerts.length})
+                </div>
+                <div className="text-xs text-slate-300">
+                  {missingPlanAlerts.map(a => a.title).join(' • ')}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {missingPlanAlerts.map(alert => (
+                <button
+                  key={alert.id}
+                  type="button"
+                  onClick={() => {
+                    if (alert.targetDate) setSelectedDate(alert.targetDate);
+                    if (alert.targetWeekId) {
+                      setSelectedWeekId(alert.targetWeekId);
+                      setReviewTargetWeekId(alert.targetWeekId);
+                    }
+                    setActiveTab(alert.targetMainTab);
+                    if (alert.targetMainTab === 'review') {
+                      setReviewSubTab(alert.targetSubTab);
+                    } else {
+                      setPlanningSubTab(alert.targetSubTab);
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-colors ${
+                    alert.kind === 'review'
+                      ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+                      : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  }`}
+                >
+                  {alert.actionLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* SUB-TAB 0.6: WHAT WORKS PLAYBOOK (PRINCIPLES, ROUTINES & CATALYSTS)       */}

@@ -20,20 +20,39 @@ import {
   RotateCcw,
   Sparkles,
   AlertTriangle,
-  Edit3
+  Edit3,
+  Wrench,
+  ListChecks
 } from 'lucide-react';
+
+export type SystemFlagModalTab = 'capture' | 'updates' | 'ledger';
 
 interface SystemFlagModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialTab?: 'capture' | 'ledger';
+  initialTab?: SystemFlagModalTab;
 }
+
+export const APP_FEATURE_OPTIONS = [
+  'Roadmaps',
+  'Daily Plan',
+  'Daily Review',
+  'Weekly Plan',
+  'Weekly Review',
+  'Monthly / Quarterly / Yearly',
+  'Checklist & Reps',
+  'Dashboard & Matrix',
+  'Problems Ledger',
+  'GWS Studio',
+  'Navigation / General'
+] as const;
 
 const SEVERITY_META: Record<
   SystemFlagSeverity,
   {
     label: string;
     hint: string;
+    rank: number;
     activeCls: string;
     badgeCls: string;
   }
@@ -41,37 +60,37 @@ const SEVERITY_META: Record<
   feels_off: {
     label: 'Feels Off',
     hint: 'Subtle gut signal — something feels unnatural or slightly misaligned',
+    rank: 1,
     activeCls: 'bg-amber-500/20 text-amber-300 border-amber-500/45',
     badgeCls: 'bg-amber-500/15 text-amber-300 border-amber-500/35'
   },
   fighting_me: {
     label: 'Fighting Me',
-    hint: 'The system is adding friction or forcing the wrong structure',
+    hint: 'This feature adds friction or forces the wrong structure',
+    rank: 2,
     activeCls: 'bg-orange-500/20 text-orange-300 border-orange-500/45',
     badgeCls: 'bg-orange-500/15 text-orange-300 border-orange-500/35'
   },
   deeply_wrong: {
     label: 'Deeply Wrong',
-    hint: 'Structural flaw in how the system itself is designed',
+    hint: 'Structural flaw — needs a real update / redesign',
+    rank: 3,
     activeCls: 'bg-rose-500/20 text-rose-300 border-rose-500/45',
     badgeCls: 'bg-rose-500/15 text-rose-300 border-rose-500/35'
   }
 };
 
-const STATUS_META: Record<
-  SystemFlagStatus,
-  { label: string; badgeCls: string }
-> = {
+const STATUS_META: Record<SystemFlagStatus, { label: string; badgeCls: string }> = {
   open: {
     label: 'Open',
     badgeCls: 'bg-rose-500/15 text-rose-300 border-rose-500/30'
   },
   investigating: {
-    label: 'Investigating',
+    label: 'Planned Update',
     badgeCls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
   },
   resolved: {
-    label: 'Redesigned',
+    label: 'Updated',
     badgeCls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
   },
   dismissed: {
@@ -129,6 +148,24 @@ const formatWeekdayShort = (isoDate: string): string => {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short' });
 };
 
+export const inferFeatureFromFlag = (flag: SystemFlagEntry): string => {
+  if (flag.feature?.trim()) return flag.feature.trim();
+  const area = (flag.area || '').toLowerCase();
+  if (area.includes('roadmap')) return 'Roadmaps';
+  if (area.includes('daily plan')) return 'Daily Plan';
+  if (area.includes('daily review')) return 'Daily Review';
+  if (area.includes('weekly plan')) return 'Weekly Plan';
+  if (area.includes('weekly review')) return 'Weekly Review';
+  if (area.includes('monthly') || area.includes('quarterly') || area.includes('yearly')) {
+    return 'Monthly / Quarterly / Yearly';
+  }
+  if (area.includes('checklist')) return 'Checklist & Reps';
+  if (area.includes('dashboard') || area.includes('matrix')) return 'Dashboard & Matrix';
+  if (area.includes('problem')) return 'Problems Ledger';
+  if (area.includes('gws')) return 'GWS Studio';
+  return 'Navigation / General';
+};
+
 export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
   isOpen,
   onClose,
@@ -166,6 +203,24 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     return 'LEGIO';
   }, [activeTab, planningSubTab, reviewSubTab]);
 
+  const liveFeature = useMemo(() => {
+    if (activeTab === 'planning') {
+      if (planningSubTab === 'roadmaps') return 'Roadmaps';
+      if (planningSubTab === 'daily') return 'Daily Plan';
+      if (planningSubTab === 'weekly') return 'Weekly Plan';
+      return 'Monthly / Quarterly / Yearly';
+    }
+    if (activeTab === 'review') {
+      if (reviewSubTab === 'daily') return 'Daily Review';
+      if (reviewSubTab === 'weekly') return 'Weekly Review';
+      return 'Monthly / Quarterly / Yearly';
+    }
+    if (activeTab === 'checklist') return 'Checklist & Reps';
+    if (activeTab === 'dashboard' || activeTab === 'matrix') return 'Dashboard & Matrix';
+    if (activeTab === 'gws') return 'GWS Studio';
+    return 'Navigation / General';
+  }, [activeTab, planningSubTab, reviewSubTab]);
+
   const liveContextLine = useMemo(() => {
     const parts: string[] = [];
     parts.push(selectedDate === todayDate ? `Today (${todayDate})` : `Viewing ${selectedDate}`);
@@ -178,8 +233,10 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     return parts.join(' · ');
   }, [selectedDate, todayDate, weeklyPlans, selectedWeekId, systemLevel, dailyEntries, activeGwsTimer]);
 
-  const [tab, setTab] = useState<'capture' | 'ledger'>(initialTab);
+  const [tab, setTab] = useState<SystemFlagModalTab>(initialTab);
+  const [selectedFeature, setSelectedFeature] = useState<string>(liveFeature);
   const [whatFeelsOff, setWhatFeelsOff] = useState('');
+  const [proposedUpdate, setProposedUpdate] = useState('');
   const [doingWhat, setDoingWhat] = useState('');
   const [severity, setSeverity] = useState<SystemFlagSeverity>('deeply_wrong');
   const [feelTags, setFeelTags] = useState<string[]>([]);
@@ -192,9 +249,9 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
   const [justSavedMsg, setJustSavedMsg] = useState<string | null>(null);
   const [showQuickBump, setShowQuickBump] = useState(false);
 
-  // Ledger state
+  // Ledger / Update log state
   const [statusFilter, setStatusFilter] = useState<'open' | 'deeply_wrong' | 'resolved' | 'all'>('open');
-  const [areaFilter, setAreaFilter] = useState<string>('all');
+  const [featureFilter, setFeatureFilter] = useState<string>('all');
   const [expandedTimelineIds, setExpandedTimelineIds] = useState<Record<string, boolean>>({});
   const [bumpingFlagId, setBumpingFlagId] = useState<string | null>(null);
   const [bumpNote, setBumpNote] = useState('');
@@ -204,10 +261,10 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Re-stamp live context every time modal opens
   useEffect(() => {
     if (!isOpen) return;
     setTab(initialTab);
+    setSelectedFeature(liveFeature);
     setCustomArea(liveArea);
     setCustomDate(todayDate);
     setCustomTime(formatNowTime());
@@ -217,9 +274,8 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     if (initialTab === 'capture') {
       setTimeout(() => textareaRef.current?.focus(), 40);
     }
-  }, [isOpen, initialTab, liveArea, todayDate, liveContextLine]);
+  }, [isOpen, initialTab, liveFeature, liveArea, todayDate, liveContextLine]);
 
-  // Close on Escape
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -234,11 +290,28 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     [systemFlags]
   );
 
-  const uniqueAreas = useMemo(() => {
-    const set = new Set<string>();
-    systemFlags.forEach(f => {
-      if (f.area) set.add(f.area);
+  // Grouped actionable Updates To Do by App Feature, sorted by severity & recurrences
+  const updatesByFeature = useMemo(() => {
+    const map = new Map<string, SystemFlagEntry[]>();
+    const sorted = [...openFlags].sort((a, b) => {
+      const sevDiff = (SEVERITY_META[b.severity]?.rank || 0) - (SEVERITY_META[a.severity]?.rank || 0);
+      if (sevDiff !== 0) return sevDiff;
+      const occDiff = (b.occurrences?.length || 1) - (a.occurrences?.length || 1);
+      if (occDiff !== 0) return occDiff;
+      return (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
     });
+    sorted.forEach(flag => {
+      const feat = inferFeatureFromFlag(flag);
+      const list = map.get(feat) || [];
+      list.push(flag);
+      map.set(feat, list);
+    });
+    return Array.from(map.entries());
+  }, [openFlags]);
+
+  const uniqueFeatures = useMemo(() => {
+    const set = new Set<string>();
+    systemFlags.forEach(f => set.add(inferFeatureFromFlag(f)));
     return Array.from(set).sort();
   }, [systemFlags]);
 
@@ -254,10 +327,10 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
       if (statusFilter === 'resolved' && f.status !== 'resolved' && f.status !== 'dismissed') {
         return false;
       }
-      if (areaFilter !== 'all' && f.area !== areaFilter) return false;
+      if (featureFilter !== 'all' && inferFeatureFromFlag(f) !== featureFilter) return false;
       return true;
     });
-  }, [systemFlags, statusFilter, areaFilter]);
+  }, [systemFlags, statusFilter, featureFilter]);
 
   if (!isOpen) return null;
 
@@ -269,7 +342,9 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     if (e) e.preventDefault();
     if (!whatFeelsOff.trim()) return;
     addSystemFlag({
+      feature: selectedFeature || liveFeature,
       whatFeelsOff: whatFeelsOff.trim(),
+      proposedUpdate: proposedUpdate.trim() || undefined,
       doingWhat: doingWhat.trim() || undefined,
       severity,
       area: customArea.trim() || liveArea,
@@ -280,11 +355,12 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
       time: customTime || formatNowTime()
     });
     setWhatFeelsOff('');
+    setProposedUpdate('');
     setDoingWhat('');
     setFeelTags([]);
     setStateTags([]);
-    setJustSavedMsg(`Flagged in ${customArea.trim() || liveArea} · ${customTime || formatNowTime()}`);
-    setTimeout(() => setJustSavedMsg(null), 3000);
+    setJustSavedMsg(`Logged under ${selectedFeature || liveFeature} · ${customTime || formatNowTime()}`);
+    setTimeout(() => setJustSavedMsg(null), 3200);
   };
 
   const handleBumpFlag = (flag: SystemFlagEntry, noteOverride?: string) => {
@@ -301,45 +377,46 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
     setTimeout(() => setJustSavedMsg(null), 2600);
   };
 
-  const handleCopyOpenBrief = () => {
-    const targets = openFlags.length > 0 ? openFlags : systemFlags;
+  const handleCopyUpdatesBrief = () => {
     const lines: string[] = [];
-    lines.push(`# LEGIO System Signals (${targets.length})`);
+    lines.push(`# LEGIO — App Updates To Do (${openFlags.length} open)`);
     lines.push(`Exported: ${todayDate} ${formatNowTime()}`);
     lines.push('');
 
-    targets.forEach((flag, idx) => {
-      const occs = flag.occurrences || [];
-      const sevLabel = SEVERITY_META[flag.severity]?.label || flag.severity;
-      const stLabel = STATUS_META[flag.status]?.label || flag.status;
-      lines.push(
-        `## ${idx + 1}. [${sevLabel} · ${stLabel}${occs.length > 1 ? ` · ${occs.length}x` : ''}] ${flag.area}`
-      );
-      lines.push(`- **What feels off:** ${flag.whatFeelsOff}`);
-      if (flag.doingWhat?.trim()) {
-        lines.push(`- **Doing what:** ${flag.doingWhat.trim()}`);
-      }
-      if (flag.feelTags.length > 0) {
-        lines.push(`- **Feels like:** ${flag.feelTags.join(', ')}`);
-      }
-      if (flag.stateTags.length > 0) {
-        lines.push(`- **State / moment:** ${flag.stateTags.join(', ')}`);
-      }
-      if (occs.length > 0) {
-        lines.push(`- **When & Context:**`);
-        occs.forEach(occ => {
+    if (updatesByFeature.length === 0) {
+      lines.push('No open feature issues or pending app updates.');
+    } else {
+      updatesByFeature.forEach(([featureName, flags]) => {
+        lines.push(`## ${featureName} (${flags.length})`);
+        flags.forEach((flag, idx) => {
+          const occs = flag.occurrences || [];
+          const sevLabel = SEVERITY_META[flag.severity]?.label || flag.severity;
           lines.push(
-            `  - ${occ.date} ${occ.time} — ${occ.area}${
-              occ.contextLine ? ` (${occ.contextLine})` : ''
-            }${occ.doingWhat ? ` — "${occ.doingWhat}"` : ''}`
+            `${idx + 1}. **[${sevLabel}${occs.length > 1 ? ` · ${occs.length}×` : ''}]** ${
+              flag.proposedUpdate?.trim()
+                ? `UPDATE NEEDED: ${flag.proposedUpdate.trim()}`
+                : 'Needs design / update'
+            }`
           );
+          lines.push(`   - **What felt off:** ${flag.whatFeelsOff}`);
+          if (flag.doingWhat?.trim()) {
+            lines.push(`   - **Doing what:** ${flag.doingWhat.trim()}`);
+          }
+          if (flag.feelTags.length > 0) {
+            lines.push(`   - **Feels like:** ${flag.feelTags.join(', ')}`);
+          }
+          if (occs.length > 0) {
+            const latest = occs[0];
+            lines.push(
+              `   - **When & Context:** ${latest.date} ${latest.time} · ${latest.area}${
+                latest.contextLine ? ` (${latest.contextLine})` : ''
+              }${occs.length > 1 ? ` (+${occs.length - 1} earlier)` : ''}`
+            );
+          }
         });
-      }
-      if (flag.resolutionNote?.trim()) {
-        lines.push(`- **Resolution note:** ${flag.resolutionNote.trim()}`);
-      }
-      lines.push('');
-    });
+        lines.push('');
+      });
+    }
 
     navigator.clipboard.writeText(lines.join('\n').trim());
     setCopiedBrief(true);
@@ -362,10 +439,10 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-slate-100 truncate">
-                System Signals
+                App Feels Off &amp; Update Log
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Flag what feels off in LEGIO itself — capturing exact time &amp; context
+                Record when a feature feels off → builds your list of LEGIO updates to do
               </p>
             </div>
           </div>
@@ -380,31 +457,32 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
           </button>
         </div>
 
-        {/* Mode Switcher Tabs */}
+        {/* 3-Tab Mode Switcher */}
         <div className="px-5 pt-3.5 pb-2 bg-slate-950/50 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+          <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-slate-950 border border-slate-800 gap-0.5">
             <button
               type="button"
               onClick={() => setTab('capture')}
-              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+              className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
                 tab === 'capture'
                   ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
               <Flag className="w-3.5 h-3.5" />
-              <span>Flag What Feels Off</span>
+              <span>Record Off</span>
             </button>
             <button
               type="button"
-              onClick={() => setTab('ledger')}
-              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
-                tab === 'ledger'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
+              onClick={() => setTab('updates')}
+              className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                tab === 'updates'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
-              <span>Signals Log</span>
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Updates To Do</span>
               <span
                 className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] ${
                   openFlags.length > 0
@@ -412,24 +490,36 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                     : 'bg-slate-800 text-slate-400'
                 }`}
               >
-                {openFlags.length} open
+                {openFlags.length}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('ledger')}
+              className={`inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                tab === 'ledger'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/35'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              <span>Full Log ({systemFlags.length})</span>
             </button>
           </div>
 
-          {tab === 'ledger' && systemFlags.length > 0 && (
+          {tab !== 'capture' && systemFlags.length > 0 && (
             <button
               type="button"
-              onClick={handleCopyOpenBrief}
+              onClick={handleCopyUpdatesBrief}
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-800 text-xs font-bold transition-colors"
-              title="Copy open system flags with timestamps and contexts as Markdown"
+              title="Copy your pending app updates grouped by feature as Markdown"
             >
               {copiedBrief ? (
                 <Check className="w-3.5 h-3.5 text-emerald-400" />
               ) : (
                 <Copy className="w-3.5 h-3.5 text-amber-400" />
               )}
-              <span>{copiedBrief ? 'Copied Brief!' : 'Copy Open Brief (MD)'}</span>
+              <span>{copiedBrief ? 'Copied Updates!' : 'Copy Updates To Do'}</span>
             </button>
           )}
         </div>
@@ -441,10 +531,10 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
             {tab === 'capture' && (
               <button
                 type="button"
-                onClick={() => setTab('ledger')}
+                onClick={() => setTab('updates')}
                 className="underline hover:text-emerald-200 shrink-0"
               >
-                View Log →
+                View Updates To Do →
               </button>
             )}
           </div>
@@ -453,11 +543,11 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
         {/* TAB 1: QUICK CAPTURE */}
         {tab === 'capture' && (
           <form onSubmit={handleSaveFlag} className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-            {/* Auto-Captured When & Context Strip */}
+            {/* Auto-Captured Feature, When & Context Strip */}
             <div className="rounded-2xl bg-slate-950/90 border border-slate-800 p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                  Auto-Captured When &amp; Context
+                  Which App Feature + Auto-Captured When &amp; Context
                 </span>
                 <button
                   type="button"
@@ -465,35 +555,42 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                   className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-400 hover:text-amber-300 transition-colors"
                 >
                   <Edit3 className="w-3 h-3" />
-                  <span>{editingMeta ? 'Done editing' : 'Edit context'}</span>
+                  <span>{editingMeta ? 'Done editing' : 'Edit time / context'}</span>
                 </button>
               </div>
 
-              {!editingMeta ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 font-mono text-[11px]">
-                    <Clock className="w-3 h-3 text-amber-400 shrink-0" />
-                    <span>
-                      {formatWeekdayShort(customDate)} {customDate} · {customTime}
-                    </span>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={selectedFeature}
+                  onChange={e => setSelectedFeature(e.target.value)}
+                  className="bg-amber-500/15 border border-amber-500/40 rounded-lg px-2.5 py-1 text-[11px] font-extrabold text-amber-200 focus:outline-none cursor-pointer"
+                  title="Which feature of the app feels off?"
+                >
+                  {APP_FEATURE_OPTIONS.map(feat => (
+                    <option key={feat} value={feat} className="bg-slate-950 text-slate-100">
+                      Feature: {feat}
+                    </option>
+                  ))}
+                </select>
+                <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 font-mono text-[11px]">
+                  <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                  <span>
+                    {formatWeekdayShort(customDate)} {customDate} · {customTime}
                   </span>
-                  <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold text-[11px]">
-                    <MapPin className="w-3 h-3 shrink-0" />
-                    <span>{customArea}</span>
-                  </span>
-                  {customContext && (
-                    <span className="text-[11px] text-slate-400 px-2 py-1 rounded-lg bg-slate-900/70 border border-slate-800/80">
-                      {customContext}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                </span>
+                <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold text-[11px]">
+                  <MapPin className="w-3 h-3 shrink-0" />
+                  <span>{customArea}</span>
+                </span>
+              </div>
+
+              {editingMeta && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
                   <input
                     type="text"
                     value={customArea}
                     onChange={e => setCustomArea(e.target.value)}
-                    placeholder="Where in the system..."
+                    placeholder="Where in the app..."
                     className="bg-slate-900 border border-slate-800 focus:border-cyan-500/50 rounded-xl px-3 py-1.5 text-xs text-slate-100 focus:outline-none"
                   />
                   <div className="flex items-center gap-2">
@@ -507,7 +604,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                       type="time"
                       value={customTime}
                       onChange={e => setCustomTime(e.target.value)}
-                      className="w-24 bg-slate-900 border border-slate-800 rounded-xl px-2 py-1.5 text-xs text-slate-100 focus:outline-none"
+                      className="w-24 bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none"
                     />
                   </div>
                   <input
@@ -525,7 +622,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-extrabold text-slate-100 block">
-                  What feels off right now?
+                  What feels off about this feature?
                 </label>
                 <div className="flex items-center space-x-1">
                   <DictateButton
@@ -541,11 +638,11 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                 </div>
               </div>
               <p className="text-[11px] text-slate-500">
-                Don&apos;t worry about diagnosing the exact bug or solution — capture the raw gut signal while you feel it.
+                Capture the raw gut signal while you feel it — even if you don&apos;t know the exact update yet.
               </p>
               <textarea
                 ref={textareaRef}
-                rows={4}
+                rows={3}
                 value={whatFeelsOff}
                 onChange={e => setWhatFeelsOff(e.target.value)}
                 onKeyDown={e => {
@@ -554,29 +651,52 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                     handleSaveFlag();
                   }
                 }}
-                placeholder="e.g. Trying to update my roadmap from paper feels completely cramped — I have parallel tracks and it forces a linear wall..."
+                placeholder="e.g. Updating my roadmap from paper feels awkward because I have parallel branches..."
                 className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/50 rounded-2xl p-3.5 text-xs sm:text-sm text-slate-100 placeholder-slate-600 focus:outline-none leading-relaxed resize-y"
+              />
+            </div>
+
+            {/* Optional: Update To Do */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-amber-300 block">
+                  Update to do <span className="text-slate-500 font-normal">(optional — leave blank if you&apos;ll decide later)</span>
+                </label>
+                <DictateButton
+                  size="xs"
+                  title="Dictate the update to build"
+                  onTranscript={text =>
+                    setProposedUpdate(prev => (prev.trim() ? `${prev.trim()} ${text}` : text))
+                  }
+                />
+              </div>
+              <input
+                type="text"
+                value={proposedUpdate}
+                onChange={e => setProposedUpdate(e.target.value)}
+                placeholder="e.g. Add a 1-click button to collapse all parallel branches, or flag missed reviews in the same week..."
+                className="w-full bg-slate-950 border border-amber-500/30 focus:border-amber-400/60 rounded-xl px-3.5 py-2 text-xs text-slate-100 placeholder-slate-600 focus:outline-none"
               />
             </div>
 
             {/* Optional: What were you doing in that moment? */}
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold text-slate-300 block">
-                What were you doing / trying to do in that moment?{' '}
+                What were you doing in that moment?{' '}
                 <span className="text-slate-500 font-normal">(optional)</span>
               </label>
               <input
                 type="text"
                 value={doingWhat}
                 onChange={e => setDoingWhat(e.target.value)}
-                placeholder="e.g. Translating my paper plan, doing end-of-week review on Monday, recovering from low energy..."
+                placeholder="e.g. Translating my paper plan, doing weekly review on Monday..."
                 className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500/50 rounded-xl px-3.5 py-2 text-xs text-slate-100 placeholder-slate-600 focus:outline-none"
               />
             </div>
 
             {/* Depth / Severity */}
             <div className="space-y-1.5">
-              <label className="text-[11px] font-bold text-slate-300 block">How deep is it?</label>
+              <label className="text-[11px] font-bold text-slate-300 block">How urgent / deep is it?</label>
               <div className="grid grid-cols-3 gap-2">
                 {(['feels_off', 'fighting_me', 'deeply_wrong'] as SystemFlagSeverity[]).map(sev => {
                   const meta = SEVERITY_META[sev];
@@ -658,7 +778,10 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
             {/* Submit Row */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
               <span className="text-[11px] text-slate-500">
-                Shortcut: <kbd className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[10px] text-slate-300">⌘/Ctrl + Enter</kbd> to save
+                Shortcut:{' '}
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[10px] text-slate-300">
+                  ⌘/Ctrl + Enter
+                </kbd>
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -674,7 +797,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                   className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-rose-500/20 disabled:opacity-40 transition-colors"
                 >
                   <Flag className="w-3.5 h-3.5" />
-                  <span>Flag Signal</span>
+                  <span>Log to Update Queue</span>
                 </button>
               </div>
             </div>
@@ -688,7 +811,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                   className="w-full flex items-center justify-between text-[11px] font-bold text-slate-400 hover:text-amber-300 py-1"
                 >
                   <span>
-                    Feeling an already-flagged issue again? ({openFlags.length} open)
+                    Same feature issue as an open item? ({openFlags.length} open)
                   </span>
                   {showQuickBump ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -704,9 +827,14 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs text-slate-200 truncate">{flag.whatFeelsOff}</div>
+                          <div className="text-xs text-slate-200 truncate">
+                            <span className="text-amber-300 font-bold mr-1.5">
+                              [{inferFeatureFromFlag(flag)}]
+                            </span>
+                            {flag.whatFeelsOff}
+                          </div>
                           <div className="text-[10px] text-slate-500">
-                            {flag.area} · {(flag.occurrences || []).length}× felt
+                            {(flag.occurrences || []).length}× felt
                           </div>
                         </div>
                         <button
@@ -715,7 +843,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                           className="shrink-0 inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-bold"
                         >
                           <Plus className="w-3 h-3" />
-                          <span>Felt again now</span>
+                          <span>Felt again</span>
                         </button>
                       </div>
                     ))}
@@ -726,7 +854,143 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
           </form>
         )}
 
-        {/* TAB 2: SIGNALS LEDGER */}
+        {/* TAB 2: ACTIONABLE UPDATES TO DO (GROUPED BY APP FEATURE) */}
+        {tab === 'updates' && (
+          <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+            <div className="rounded-2xl bg-amber-500/8 border border-amber-500/30 p-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                  App Updates Queue ({openFlags.length} pending)
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Grouped by feature &amp; sorted by severity + recurrences so you immediately know what updates to build next.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('capture')}
+                className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 text-xs font-extrabold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record Feature Off</span>
+              </button>
+            </div>
+
+            {updatesByFeature.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/60 p-8 text-center space-y-2">
+                <Sparkles className="w-6 h-6 text-emerald-400/80 mx-auto" />
+                <p className="text-xs text-slate-300 font-bold">
+                  Zero pending app updates!
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Whenever any feature in LEGIO feels off, record it here and it will queue up in your Updates To Do log.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {updatesByFeature.map(([featureName, items]) => (
+                  <div
+                    key={featureName}
+                    className="rounded-2xl border border-slate-800 bg-slate-950/75 overflow-hidden"
+                  >
+                    <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800/80 flex items-center justify-between">
+                      <div className="flex items-center space-x-2">
+                        <Wrench className="w-3.5 h-3.5 text-amber-400" />
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                          {featureName}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[10px] font-bold text-slate-400">
+                        {items.length} update{items.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+
+                    <div className="divide-y divide-slate-800/70">
+                      {items.map(flag => {
+                        const sevMeta = SEVERITY_META[flag.severity] || SEVERITY_META.feels_off;
+                        const occs = flag.occurrences || [];
+                        const latest = occs[0];
+                        return (
+                          <div key={flag.id} className="p-3.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase ${sevMeta.badgeCls}`}
+                                >
+                                  {sevMeta.label}
+                                </span>
+                                {occs.length > 1 && (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-[10px] font-extrabold">
+                                    {occs.length}× felt
+                                  </span>
+                                )}
+                                {latest && (
+                                  <span className="text-[10px] font-mono text-slate-500">
+                                    {latest.date} {latest.time}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleBumpFlag(flag, '')}
+                                  title="Stamp that this felt off again right now"
+                                  className="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-amber-500/15 text-amber-300 border border-slate-800 hover:border-amber-500/35 text-[10px] font-bold"
+                                >
+                                  +1 Felt
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateSystemFlag(flag.id, {
+                                      status: 'resolved',
+                                      resolutionNote:
+                                        flag.resolutionNote ||
+                                        flag.proposedUpdate ||
+                                        `Updated on ${todayDate}`
+                                    })
+                                  }
+                                  className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[10px] font-bold"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>Mark Updated</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Actionable Update To Do inline editor */}
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 shrink-0">
+                                Update:
+                              </span>
+                              <input
+                                type="text"
+                                value={flag.proposedUpdate || ''}
+                                onChange={e =>
+                                  updateSystemFlag(flag.id, { proposedUpdate: e.target.value })
+                                }
+                                placeholder="Write the exact update to build for this (or leave as raw gut signal)..."
+                                className="flex-1 bg-slate-900/90 border border-slate-800 focus:border-amber-500/50 rounded-lg px-2.5 py-1 text-xs font-semibold text-amber-100 placeholder-slate-600 focus:outline-none"
+                              />
+                            </div>
+
+                            <p className="text-xs text-slate-300 leading-relaxed">
+                              <span className="text-slate-500 font-bold mr-1">Felt off:</span>
+                              {flag.whatFeelsOff}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: FULL CHRONOLOGICAL LOG */}
         {tab === 'ledger' && (
           <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
             {/* Filters */}
@@ -743,7 +1007,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                     },
                     {
                       id: 'resolved' as const,
-                      label: `Redesigned (${
+                      label: `Updated (${
                         systemFlags.filter(f => f.status === 'resolved' || f.status === 'dismissed').length
                       })`
                     },
@@ -765,16 +1029,16 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                 ))}
               </div>
 
-              {uniqueAreas.length > 1 && (
+              {uniqueFeatures.length > 1 && (
                 <select
-                  value={areaFilter}
-                  onChange={e => setAreaFilter(e.target.value)}
+                  value={featureFilter}
+                  onChange={e => setFeatureFilter(e.target.value)}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-300 focus:outline-none"
                 >
-                  <option value="all">All Areas</option>
-                  {uniqueAreas.map(area => (
-                    <option key={area} value={area}>
-                      {area}
+                  <option value="all">All Features</option>
+                  {uniqueFeatures.map(feat => (
+                    <option key={feat} value={feat}>
+                      {feat}
                     </option>
                   ))}
                 </select>
@@ -785,10 +1049,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
               <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/60 p-8 text-center space-y-2">
                 <Sparkles className="w-6 h-6 text-slate-600 mx-auto" />
                 <p className="text-xs text-slate-400 font-semibold">
-                  No system signals in this view.
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Whenever something in LEGIO feels rigid, fake, noisy, or deeply misaligned, tap the Flag icon in the top bar to capture it with exact time &amp; context.
+                  No logged feature signals in this filter.
                 </p>
               </div>
             ) : (
@@ -801,6 +1062,7 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                   const isTimelineOpen = Boolean(expandedTimelineIds[flag.id]);
                   const isBumping = bumpingFlagId === flag.id;
                   const isEditingRes = editingResId === flag.id;
+                  const featureName = inferFeatureFromFlag(flag);
 
                   return (
                     <div
@@ -815,9 +1077,11 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                           : 'bg-slate-950/85 border-slate-800'
                       }`}
                     >
-                      {/* Top badges + delete */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[10px] font-extrabold">
+                            {featureName}
+                          </span>
                           <span
                             className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wider ${sevMeta.badgeCls}`}
                           >
@@ -841,18 +1105,17 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (confirm('Delete this system signal entry?')) {
+                            if (confirm('Delete this entry from the log?')) {
                               deleteSystemFlag(flag.id);
                             }
                           }}
-                          title="Delete signal"
+                          title="Delete entry"
                           className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
-                      {/* Exact When & Context Row */}
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300 font-mono">
                           <Clock className="w-3 h-3 text-amber-400" />
@@ -873,10 +1136,18 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         )}
                       </div>
 
-                      {/* Raw Felt Signal */}
                       <p className="text-xs sm:text-sm text-slate-100 leading-relaxed whitespace-pre-wrap">
                         {flag.whatFeelsOff}
                       </p>
+
+                      {flag.proposedUpdate && (
+                        <div className="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-1.5">
+                          <span className="font-extrabold uppercase text-[10px] tracking-wider text-amber-400 mr-1.5">
+                            Update To Do:
+                          </span>
+                          {flag.proposedUpdate}
+                        </div>
+                      )}
 
                       {flag.doingWhat && (
                         <div className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800/80 rounded-xl px-3 py-1.5">
@@ -887,7 +1158,6 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         </div>
                       )}
 
-                      {/* Tags */}
                       {(flag.feelTags.length > 0 || flag.stateTags.length > 0) && (
                         <div className="flex flex-wrap gap-1.5">
                           {flag.feelTags.map(tag => (
@@ -909,14 +1179,13 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         </div>
                       )}
 
-                      {/* Resolution Note (if any or editing) */}
                       {isEditingRes ? (
                         <div className="flex items-center gap-1.5 pt-1">
                           <input
                             type="text"
                             value={resDraft}
                             onChange={e => setResDraft(e.target.value)}
-                            placeholder="What changed in the system to fix this?"
+                            placeholder="What update did you ship?"
                             className="flex-1 bg-slate-900 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
                           />
                           <button
@@ -947,13 +1216,12 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                       ) : flag.resolutionNote ? (
                         <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3 py-1.5">
                           <span className="font-extrabold uppercase text-[10px] tracking-wider mr-1.5">
-                            Redesigned:
+                            Updated:
                           </span>
                           {flag.resolutionNote}
                         </div>
                       ) : null}
 
-                      {/* Inline "+ Felt this again" mini-bar */}
                       {isBumping && (
                         <div className="p-2.5 rounded-xl bg-slate-900 border border-amber-500/35 space-y-2">
                           <div className="text-[10px] font-bold text-amber-300">
@@ -988,7 +1256,6 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         </div>
                       )}
 
-                      {/* Occurrence Timeline (when 2+ occurrences) */}
                       {occs.length > 1 && isTimelineOpen && (
                         <div className="pl-3 border-l-2 border-amber-500/35 space-y-1.5 pt-1">
                           {occs.map(occ => (
@@ -1011,7 +1278,6 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         </div>
                       )}
 
-                      {/* Card Action Row */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -1043,25 +1309,16 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {flag.status === 'open' && (
-                            <button
-                              type="button"
-                              onClick={() => updateSystemFlag(flag.id, { status: 'investigating' })}
-                              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-cyan-500/15 text-cyan-300 border border-slate-800 hover:border-cyan-500/35 text-[10px] font-bold"
-                            >
-                              Investigating
-                            </button>
-                          )}
                           {flag.status !== 'resolved' ? (
                             <button
                               type="button"
                               onClick={() => {
                                 setEditingResId(flag.id);
-                                setResDraft(flag.resolutionNote || '');
+                                setResDraft(flag.resolutionNote || flag.proposedUpdate || '');
                               }}
                               className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[10px] font-bold"
                             >
-                              Mark Redesigned
+                              Mark Updated
                             </button>
                           ) : (
                             <button

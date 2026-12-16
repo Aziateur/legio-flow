@@ -1092,25 +1092,66 @@ export const SpreadsheetMatrixView: React.FC = () => {
                               {/* Plan Made, Review Made, GWS & Checklist Status Badge */}
                               <div className="my-1.5 space-y-1.5">
                                 <div className="flex flex-col space-y-1">
-                                  <span
-                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
-                                      hasPlan
-                                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                                        : 'bg-slate-950/80 text-slate-500 border-slate-800'
-                                    }`}
-                                  >
-                                    {hasPlan ? '✓ Plan Made' : '○ No Plan'}
-                                  </span>
+                                  {(() => {
+                                    const flagMissingPlan =
+                                      week.isCurrentWeek &&
+                                      !hasPlan &&
+                                      dateStr <= todayDate &&
+                                      !entry?.isHibernationDay &&
+                                      checklistStatus.state !== 'untracked';
+                                    const flagMissingReview =
+                                      week.isCurrentWeek &&
+                                      !hasReview &&
+                                      (dateStr < todayDate ||
+                                        (dateStr === todayDate && new Date().getHours() >= 19)) &&
+                                      !entry?.isHibernationDay &&
+                                      checklistStatus.state !== 'untracked';
+                                    return (
+                                      <>
+                                        <span
+                                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
+                                            hasPlan
+                                              ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                              : flagMissingPlan
+                                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/45'
+                                              : 'bg-slate-950/80 text-slate-500 border-slate-800'
+                                          }`}
+                                          title={
+                                            flagMissingPlan
+                                              ? 'Missed plan in the current week — click to plan'
+                                              : undefined
+                                          }
+                                        >
+                                          {hasPlan
+                                            ? '✓ Plan Made'
+                                            : flagMissingPlan
+                                            ? '⚑ Missing Plan'
+                                            : '○ No Plan'}
+                                        </span>
 
-                                  <span
-                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
-                                      hasReview
-                                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                                        : 'bg-slate-950/80 text-slate-500 border-slate-800'
-                                    }`}
-                                  >
-                                    {hasReview ? '✓ Review Made' : '○ No Review'}
-                                  </span>
+                                        <span
+                                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
+                                            hasReview
+                                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                              : flagMissingReview
+                                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/45'
+                                              : 'bg-slate-950/80 text-slate-500 border-slate-800'
+                                          }`}
+                                          title={
+                                            flagMissingReview
+                                              ? 'Missed review in the current week — click to review'
+                                              : undefined
+                                          }
+                                        >
+                                          {hasReview
+                                            ? '✓ Review Made'
+                                            : flagMissingReview
+                                            ? '⚑ Missing Review'
+                                            : '○ No Review'}
+                                        </span>
+                                      </>
+                                    );
+                                  })()}
                                 </div>
 
                                 {(() => {

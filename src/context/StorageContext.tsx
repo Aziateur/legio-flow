@@ -533,11 +533,15 @@ export function getDailyChecklistStatusForDate(
 }
 
 export interface MissingPlanAlert {
-  id: 'missing_daily' | 'missing_weekly';
+  id: string;
+  kind: 'plan' | 'review';
   title: string;
   message: string;
   actionLabel: string;
+  targetMainTab: 'planning' | 'review';
   targetSubTab: 'daily' | 'weekly';
+  targetDate?: string;   // YYYY-MM-DD for a specific day in the current week
+  targetWeekId?: string; // e.g. 'week_10' for current week's plan/review
 }
 
 export interface AuthUser {
@@ -754,9 +758,11 @@ interface StorageContextType {
   updatePlaybookItem: (id: string, patch: Partial<PlaybookEntry>) => void;
   deletePlaybookItem: (id: string) => void;
 
-  // System Meta-Flags ("What feels off in the system itself")
+  // System Meta-Flags ("What feels off in the system itself" + App Update Log)
   addSystemFlag: (input: {
+    feature?: string;
     whatFeelsOff: string;
+    proposedUpdate?: string;
     doingWhat?: string;
     severity: SystemFlagSeverity;
     area: string;
@@ -4676,7 +4682,9 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addSystemFlag = (input: {
+    feature?: string;
     whatFeelsOff: string;
+    proposedUpdate?: string;
     doingWhat?: string;
     severity: SystemFlagSeverity;
     area: string;
@@ -4703,7 +4711,9 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     const entry: SystemFlagEntry = {
       id: `sf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      ...(input.feature?.trim() ? { feature: input.feature.trim() } : {}),
       whatFeelsOff: input.whatFeelsOff.trim(),
+      ...(input.proposedUpdate?.trim() ? { proposedUpdate: input.proposedUpdate.trim() } : {}),
       ...(input.doingWhat?.trim() ? { doingWhat: input.doingWhat.trim() } : {}),
       severity: input.severity,
       status: 'open',
@@ -5197,9 +5207,6 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   });
 
-  const todayEntryForAlerts = dailyEntries[todayDate];
-  const hasTodayPlan = !!(todayEntryForAlerts && todayEntryForAlerts.planNotes && todayEntryForAlerts.planNotes.trim().length > 0);
-
   const currentWeekNumForAlerts = getWeekNumberForDate(todayDate);
   const currentWeekRangeForAlerts = getCurrentWeekRange(todayDate);
   const currentWeekPlanForAlerts =
@@ -5209,36 +5216,186 @@ export const StorageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     currentWeekPlanForAlerts &&
     (currentWeekPlanForAlerts.tasks.length > 0 || currentWeekPlanForAlerts.focusTheme.trim().length > 0)
   );
+  const hasCurrentWeekReview = !!(
+    (currentWeekPlanForAlerts &&
+      ((currentWeekPlanForAlerts.winsNotes && currentWeekPlanForAlerts.winsNotes.trim().length > 0) ||
+        (currentWeekPlanForAlerts.courseCorrectionNotes &&
+          currentWeekPlanForAlerts.courseCorrectionNotes.trim().length > 0) ||
+        (currentWeekPlanForAlerts.reviewNotes &&
+          currentWeekPlanForAlerts.reviewNotes.trim().length > 0))) ||
+    (currentWeekPlanForAlerts &&
+      reviews.some(
+        r =>
+          r.periodType === 'weekly' &&
+          (r.periodKey === currentWeekPlanForAlerts.id ||
+            (r.startDate === currentWeekRangeForAlerts.startDate &&
+              r.endDate === currentWeekRangeForAlerts.endDate))
+      ))
+  );
 
+  // Flag missing plans & reviews STRICTLY within the current week (Mon → today); never flag older weeks or Hibernation days
   const missingPlanAlerts = useMemo<MissingPlanAlert[]>(() => {
     const alerts: MissingPlanAlert[] = [];
-    if (systemLevel >= 1 && !hasTodayPlan) {
-      alerts.push({
-        id: 'missing_daily',
-        title: "Today's Plan Isn't Made",
-        message: `No priorities set yet for today (${todayDate}). Lock in your Day Mission.`,
-        actionLabel: 'Plan Today',
-        targetSubTab: 'daily'
-      });
-    }
+    if (systemLevel < 1) return alerts;
+
+    const formatShortDay = (iso: string) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      if (!y || !m || !d) return iso;
+      const dt = new Date(y, m - 1, d);
+      return `${dt.toLocaleDateString(undefined, { weekday: 'short' })} ${iso.slice(5)}`;
+    };
+
+    const hasPlanOnDay = (dateStr: string): boolean => {
+      const e = dailyEntries[dateStr];
+      if (!e) return false;
+      return Boolean(
+        (e.planNotes && e.planNotes.trim().length > 0) ||
+          (e.priorityItems && e.priorityItems.some(p => p.text?.trim().length > 0)) ||
+          (e.daySpirit && e.daySpirit.trim().length > 0)
+      );
+    };
+
+    const hasReviewOnDay = (dateStr: string): boolean => {
+      const e = dailyEntries[dateStr];
+      if (
+        e &&
+        (e.executionScore > 0 ||
+          (e.reviewNotes && e.reviewNotes.trim().length > 0) ||
+          (e.problemsEncountered && e.problemsEncountered.trim().length > 0) ||
+          (typeof e.goalMeasurabilityScore === 'number' && e.goalMeasurabilityScore > 0))
+      ) {
+        return true;
+      }
+      return reviews.some(
+        r => r.periodType === 'daily' && (r.periodKey === dateStr || r.startDate === dateStr)
+      );
+    };
+
+    // Determine earliest tracked date so brand-new accounts mid-week don't get flagged for days before they joined
+    const trackedStartCandidates: string[] = [];
+    Object.keys(dailyEntries).forEach(d => {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) trackedStartCandidates.push(d);
+    });
+    const epochStart = getEffectiveEpochMonday(weeklyPlans);
+    if (epochStart) trackedStartCandidates.push(epochStart);
+    const earliestTrackedDate =
+      trackedStartCandidates.length > 0 ? trackedStartCandidates.sort()[0] : todayDate;
+
+    // 1. Current week's Weekly Plan (LVL 3+)
     if (systemLevel >= 3 && !hasCurrentWeekPlan) {
       alerts.push({
-        id: 'missing_weekly',
-        title: `Week ${currentWeekNumForAlerts} Plan Isn't Made`,
+        id: `missing_weekly_plan_${currentWeekRangeForAlerts.startDate}`,
+        kind: 'plan',
+        title: `Week ${currentWeekNumForAlerts} Plan Not Made`,
         message: `Set your weekly focus & deliverables for ${currentWeekRangeForAlerts.startDate} → ${currentWeekRangeForAlerts.endDate}.`,
         actionLabel: `Plan Week ${currentWeekNumForAlerts}`,
-        targetSubTab: 'weekly'
+        targetMainTab: 'planning',
+        targetSubTab: 'weekly',
+        targetWeekId: currentWeekPlanForAlerts?.id || `week_${currentWeekNumForAlerts}`
       });
     }
+
+    // 2. Today's Daily Plan (unless today is a Hibernation / Rest day)
+    const todayEntry = dailyEntries[todayDate];
+    if (!todayEntry?.isHibernationDay && !hasPlanOnDay(todayDate)) {
+      alerts.push({
+        id: `missing_daily_plan_${todayDate}`,
+        kind: 'plan',
+        title: "Today's Plan Not Made",
+        message: `No priorities set yet for today (${formatShortDay(todayDate)}).`,
+        actionLabel: 'Plan Today',
+        targetMainTab: 'planning',
+        targetSubTab: 'daily',
+        targetDate: todayDate
+      });
+    }
+
+    // 3. Past days strictly within THIS SAME WEEK (Monday → Yesterday): flag missed Plans & missed Reviews
+    const sameWeekDays = currentWeekRangeForAlerts.days.filter(
+      d => d >= earliestTrackedDate && d < todayDate
+    );
+    sameWeekDays.forEach(d => {
+      const entry = dailyEntries[d];
+      if (entry?.isHibernationDay) return;
+      const dayLabel = formatShortDay(d);
+
+      if (!hasPlanOnDay(d)) {
+        alerts.push({
+          id: `missing_daily_plan_${d}`,
+          kind: 'plan',
+          title: `Missed Plan · ${dayLabel}`,
+          message: `No daily plan recorded on ${dayLabel} (this week).`,
+          actionLabel: `Plan ${d.slice(5)}`,
+          targetMainTab: 'planning',
+          targetSubTab: 'daily',
+          targetDate: d
+        });
+      }
+
+      if (!hasReviewOnDay(d)) {
+        alerts.push({
+          id: `missing_daily_review_${d}`,
+          kind: 'review',
+          title: `Missed Review · ${dayLabel}`,
+          message: `Daily review wasn't completed for ${dayLabel} (this week).`,
+          actionLabel: `Review ${d.slice(5)}`,
+          targetMainTab: 'review',
+          targetSubTab: 'daily',
+          targetDate: d
+        });
+      }
+    });
+
+    // 4. Today's Daily Review — only flag in the evening (>= 19:00) so it doesn't nag during the day
+    if (
+      !todayEntry?.isHibernationDay &&
+      new Date().getHours() >= 19 &&
+      !hasReviewOnDay(todayDate)
+    ) {
+      alerts.push({
+        id: `missing_daily_review_${todayDate}`,
+        kind: 'review',
+        title: "Today's Review Not Done",
+        message: `Wrap up today (${formatShortDay(todayDate)}) with your Daily Review.`,
+        actionLabel: 'Review Today',
+        targetMainTab: 'review',
+        targetSubTab: 'daily',
+        targetDate: todayDate
+      });
+    }
+
+    // 5. Current week's Weekly Review — flag on Sunday (end of the same week)
+    if (
+      systemLevel >= 3 &&
+      todayDate === currentWeekRangeForAlerts.endDate &&
+      !hasCurrentWeekReview
+    ) {
+      alerts.push({
+        id: `missing_weekly_review_${currentWeekRangeForAlerts.startDate}`,
+        kind: 'review',
+        title: `Week ${currentWeekNumForAlerts} Review Not Done`,
+        message: `Close out Week ${currentWeekNumForAlerts} (${currentWeekRangeForAlerts.startDate} → ${currentWeekRangeForAlerts.endDate}) with your Weekly Review.`,
+        actionLabel: `Review Week ${currentWeekNumForAlerts}`,
+        targetMainTab: 'review',
+        targetSubTab: 'weekly',
+        targetWeekId: currentWeekPlanForAlerts?.id || `week_${currentWeekNumForAlerts}`
+      });
+    }
+
     return alerts;
   }, [
     systemLevel,
-    hasTodayPlan,
+    dailyEntries,
+    reviews,
+    weeklyPlans,
     todayDate,
     hasCurrentWeekPlan,
+    hasCurrentWeekReview,
     currentWeekNumForAlerts,
+    currentWeekPlanForAlerts?.id,
     currentWeekRangeForAlerts.startDate,
-    currentWeekRangeForAlerts.endDate
+    currentWeekRangeForAlerts.endDate,
+    currentWeekRangeForAlerts.days
   ]);
 
   const enableBrowserNotifications = async (): Promise<boolean> => {
