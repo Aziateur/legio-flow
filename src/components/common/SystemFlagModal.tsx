@@ -5,6 +5,7 @@ import {
   SystemFlagSeverity,
   SystemFlagStatus
 } from '../../types/schema';
+import { DictateButton, VoiceLangToggle } from './VoiceControls';
 import {
   Flag,
   X,
@@ -522,9 +523,23 @@ export const SystemFlagModal: React.FC<SystemFlagModalProps> = ({
 
             {/* Core Prompt: What feels off */}
             <div className="space-y-1.5">
-              <label className="text-xs font-extrabold text-slate-100 block">
-                What feels off right now?
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-extrabold text-slate-100 block">
+                  What feels off right now?
+                </label>
+                <div className="flex items-center space-x-1">
+                  <DictateButton
+                    continuous
+                    size="xs"
+                    label="Dictate"
+                    title="Speak what feels off right now"
+                    onTranscript={text =>
+                      setWhatFeelsOff(prev => (prev.trim() ? `${prev.trim()} ${text}` : text))
+                    }
+                  />
+                  <VoiceLangToggle />
+                </div>
+              </div>
               <p className="text-[11px] text-slate-500">
                 Don&apos;t worry about diagnosing the exact bug or solution — capture the raw gut signal while you feel it.
               </p>

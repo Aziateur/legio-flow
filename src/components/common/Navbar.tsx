@@ -425,20 +425,21 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
                 title={
                   openSystemFlags.length > 0
                     ? `${openSystemFlags.length} open system signal(s) — click to flag what feels off or review (Alt+Shift+F)`
-                    : 'Flag something that feels off in the system (Alt+Shift+F)'
+                    : 'Flag something that feels off in LEGIO itself (Alt+Shift+F)'
                 }
-                className={`relative p-2 rounded-lg border transition-colors ${
+                className={`relative flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors whitespace-nowrap ${
                   hasDeeplyWrongFlag
-                    ? 'bg-rose-500/15 text-rose-400 border-rose-500/40 hover:bg-rose-500/25'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/45 hover:bg-rose-500/30 shadow-sm shadow-rose-500/15'
                     : openSystemFlags.length > 0
-                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
-                    : 'bg-slate-800/60 text-slate-400 border-slate-700/60 hover:text-rose-300 hover:border-rose-500/35'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
+                    : 'bg-rose-500/10 text-rose-300/90 border-rose-500/30 hover:bg-rose-500/20 hover:text-rose-200'
                 }`}
               >
-                <Flag className="w-4 h-4" />
+                <Flag className="w-3.5 h-3.5 shrink-0" />
+                <span>Feels Off</span>
                 {openSystemFlags.length > 0 && (
                   <span
-                    className={`absolute -top-1 -right-1 w-4 h-4 rounded-full text-[10px] font-extrabold flex items-center justify-center shadow ${
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
                       hasDeeplyWrongFlag
                         ? 'bg-rose-500 text-white'
                         : 'bg-amber-500 text-slate-950'
@@ -564,19 +565,20 @@ export const Navbar: React.FC<{ onOpenQuickGWS: () => void }> = ({ onOpenQuickGW
               <button
                 type="button"
                 onClick={() => setShowSystemFlagModal(true)}
-                className={`relative p-1.5 rounded-lg ${
+                className={`relative flex items-center space-x-1 px-2 py-1.5 rounded-lg text-[11px] font-bold border ${
                   hasDeeplyWrongFlag
-                    ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/45'
                     : openSystemFlags.length > 0
-                    ? 'bg-amber-500/15 text-amber-400 border border-amber-500/35'
-                    : 'bg-slate-800 text-slate-300 hover:text-rose-300'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                    : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
                 }`}
                 title="Flag what feels off in the system"
               >
-                <Flag className="w-4 h-4" />
+                <Flag className="w-3.5 h-3.5 shrink-0" />
+                <span>Off</span>
                 {openSystemFlags.length > 0 && (
                   <span
-                    className={`absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full text-[9px] font-bold flex items-center justify-center ${
+                    className={`px-1 rounded-full text-[9px] font-extrabold ${
                       hasDeeplyWrongFlag
                         ? 'bg-rose-500 text-white'
                         : 'bg-amber-500 text-slate-950'

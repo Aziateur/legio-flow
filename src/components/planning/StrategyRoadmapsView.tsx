@@ -3031,19 +3031,25 @@ export const StrategyRoadmapsView: React.FC = () => {
                                               {/* 1-Click Flag this step to break down on paper */}
                                               <button
                                                 type="button"
-                                                onClick={() => toggleGoalPaperFlag(stage.id, goal.id)}
+                                                onClick={() => {
+                                                  if (!goal.needsPaper) {
+                                                    setOpenPaperNoteIds(prev => ({ ...prev, [goal.id]: true }));
+                                                  }
+                                                  toggleGoalPaperFlag(stage.id, goal.id);
+                                                }}
                                                 title={
                                                   goal.needsPaper
                                                     ? 'Clear paper breakdown flag'
-                                                    : 'Flag this step — feels wrong, must break down on paper'
+                                                    : 'Flag this step — feels wrong, break down on paper'
                                                 }
-                                                className={`p-1 rounded-md border transition-colors ${
+                                                className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold transition-colors ${
                                                   goal.needsPaper
                                                     ? 'bg-violet-500/20 text-violet-200 border-violet-400/50'
-                                                    : 'bg-slate-900 text-slate-500 border-slate-800 hover:text-violet-300 hover:border-violet-500/40'
+                                                    : 'bg-slate-900 text-violet-300/80 border-slate-800 hover:text-violet-200 hover:border-violet-500/45 hover:bg-violet-500/10'
                                                 }`}
                                               >
-                                                <Flag className="w-3 h-3" />
+                                                <Flag className="w-2.5 h-2.5" />
+                                                <span>{goal.needsPaper ? 'Flagged' : 'Flag'}</span>
                                               </button>
 
                                               {/* Reorder arrows (subtle until hover) */}
@@ -3393,25 +3399,32 @@ export const StrategyRoadmapsView: React.FC = () => {
                                                         <div className="flex items-center gap-0.5 shrink-0">
                                                           <button
                                                             type="button"
-                                                            onClick={() =>
+                                                            onClick={() => {
+                                                              if (!branch.needsPaper) {
+                                                                setOpenPaperNoteIds(prev => ({
+                                                                  ...prev,
+                                                                  [branch.id]: true
+                                                                }));
+                                                              }
                                                               toggleBranchPaperFlag(
                                                                 stage.id,
                                                                 goal.id,
                                                                 branch.id
-                                                              )
-                                                            }
+                                                              );
+                                                            }}
                                                             title={
                                                               branch.needsPaper
                                                                 ? 'Clear paper breakdown flag on this branch'
                                                                 : 'Flag this branch — feels wrong, break down on paper'
                                                             }
-                                                            className={`p-1 rounded transition-colors ${
+                                                            className={`inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold transition-colors ${
                                                               branch.needsPaper
-                                                                ? 'bg-violet-500/20 text-violet-200'
-                                                                : 'text-slate-500 hover:text-violet-300'
+                                                                ? 'bg-violet-500/20 text-violet-200 border-violet-400/45'
+                                                                : 'bg-slate-950/70 text-violet-300/80 border-slate-800 hover:text-violet-200 hover:border-violet-500/40'
                                                             }`}
                                                           >
-                                                            <Flag className="w-3 h-3" />
+                                                            <Flag className="w-2.5 h-2.5" />
+                                                            <span>{branch.needsPaper ? 'Flagged' : 'Flag'}</span>
                                                           </button>
                                                           <button
                                                             type="button"
