@@ -24,8 +24,10 @@ import {
   BarChart3,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Circle,
   Flame,
   Hash,
@@ -305,6 +307,25 @@ export const ChecklistView: React.FC = () => {
   const [editingVolNum, setEditingVolNum] = useState('');
   const [editingVolUnit, setEditingVolUnit] = useState('');
   const [recentlyIncrementedId, setRecentlyIncrementedId] = useState<string | null>(null);
+  const [isOneOffCollapsed, setIsOneOffCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('legio_checklist_oneoff_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleOneOffCollapsed = () => {
+    setIsOneOffCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('legio_checklist_oneoff_collapsed', String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
 
   const monthKey = selectedDate.slice(0, 7);
   const weekLabel = selectedWeekId.replace('week_', 'Week ');
@@ -758,18 +779,30 @@ export const ChecklistView: React.FC = () => {
           )
         : null;
 
+    const isCollapsible = section.recurrence === 'none';
+    const isCollapsed = isCollapsible && isOneOffCollapsed;
+    const openCount = items.length - sectionDone;
+
     return (
       <div
         key={section.recurrence}
         className={`flex flex-col rounded-xl border ${section.accentBorder} bg-slate-900/70 p-4 shadow-sm`}
       >
-        <div className="mb-3 flex items-start justify-between gap-2">
-          <div>
+        <div className={`${isCollapsed ? '' : 'mb-3 '}flex items-start justify-between gap-2`}>
+          <div
+            className={isCollapsible ? 'cursor-pointer select-none flex-1 min-w-0' : undefined}
+            onClick={isCollapsible ? toggleOneOffCollapsed : undefined}
+          >
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-slate-100">{section.title}</h2>
               <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${section.badgeClass}`}>
                 {sectionDone}/{items.length}
               </span>
+              {isCollapsed && openCount > 0 && (
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                  {openCount} open
+                </span>
+              )}
               {sectionAvgPct !== null && (
                 <span
                   className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold ${
@@ -785,16 +818,36 @@ export const ChecklistView: React.FC = () => {
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-xs text-slate-400">
-              {section.recurrence === 'weekly'
-                ? `Resets every Monday · ${weekLabel}${
-                    activeWeekPlan?.startDate && activeWeekPlan?.endDate
-                      ? ` (${activeWeekPlan.startDate.slice(5)} – ${activeWeekPlan.endDate.slice(5)})`
-                      : ''
-                  }`
-                : section.subtitle}
-            </p>
+            {!isCollapsed && (
+              <p className="mt-0.5 text-xs text-slate-400">
+                {section.recurrence === 'weekly'
+                  ? `Resets every Monday · ${weekLabel}${
+                      activeWeekPlan?.startDate && activeWeekPlan?.endDate
+                        ? ` (${activeWeekPlan.startDate.slice(5)} – ${activeWeekPlan.endDate.slice(5)})`
+                        : ''
+                    }`
+                  : section.subtitle}
+              </p>
+            )}
           </div>
+
+          {isCollapsible && (
+            <button
+              type="button"
+              onClick={toggleOneOffCollapsed}
+              aria-expanded={!isCollapsed}
+              aria-label={isCollapsed ? 'Expand One-Off Tasks' : 'Retract One-Off Tasks'}
+              title={isCollapsed ? 'Expand One-Off Tasks' : 'Retract One-Off Tasks'}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-700 hover:bg-slate-800 hover:text-slate-100"
+            >
+              <span>{isCollapsed ? 'Expand' : 'Retract'}</span>
+              {isCollapsed ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronUp className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
 
           {section.recurrence === 'weekly' && (
             <div className="flex items-center gap-1 shrink-0">
@@ -836,6 +889,8 @@ export const ChecklistView: React.FC = () => {
           )}
         </div>
 
+        {!isCollapsed && (
+          <>
         <div className="flex-1 space-y-1.5">
           {items.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-500">
@@ -1120,6 +1175,8 @@ export const ChecklistView: React.FC = () => {
             <Plus className="h-4 w-4" />
           </button>
         </form>
+          </>
+        )}
       </div>
     );
   };
