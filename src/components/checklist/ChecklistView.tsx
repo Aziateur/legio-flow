@@ -314,12 +314,32 @@ export const ChecklistView: React.FC = () => {
       return false;
     }
   });
+  const [isOneOffDoneCollapsed, setIsOneOffDoneCollapsed] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('legio_checklist_oneoff_done_collapsed');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
 
   const toggleOneOffCollapsed = () => {
     setIsOneOffCollapsed((prev) => {
       const next = !prev;
       try {
         localStorage.setItem('legio_checklist_oneoff_collapsed', String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
+
+  const toggleOneOffDoneCollapsed = () => {
+    setIsOneOffDoneCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('legio_checklist_oneoff_done_collapsed', String(next));
       } catch {
         // ignore storage restrictions
       }
@@ -781,7 +801,231 @@ export const ChecklistView: React.FC = () => {
 
     const isCollapsible = section.recurrence === 'none';
     const isCollapsed = isCollapsible && isOneOffCollapsed;
+    const openItems = section.recurrence === 'none' ? items.filter((i) => !isItemDone(i)) : items;
+    const doneItems = section.recurrence === 'none' ? items.filter(isItemDone) : [];
     const openCount = items.length - sectionDone;
+
+    const renderTaskRow = (item: ChecklistItem) => {
+      const done = isItemDone(item);
+      const consistency = consistencyById.get(item.id);
+      const isEditing = editingId === item.id;
+      const canPullToDaily =
+        item.recurrence === 'weekly' ||
+        item.recurrence === 'monthly' ||
+        item.recurrence === 'none';
+      const inDaily = canPullToDaily ? isChecklistItemInDailyPlan(item) : false;
+      const dueStatus =
+        item.recurrence === 'weekly' || item.recurrence === 'monthly'
+          ? getChecklistDueStatus(item, selectedDate, selectedWeekId)
+          : 'anytime';
+
+      return (
+        <div
+          key={item.id}
+          className={`group flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+            done
+              ? 'border-slate-800/70 bg-slate-950/40'
+              : dueStatus === 'due_today'
+              ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-500/60'
+              : dueStatus === 'overdue'
+              ? 'border-rose-500/35 bg-rose-500/5 hover:border-rose-500/50'
+              : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => handleToggleItem(item.id)}
+            className="shrink-0 text-slate-400 transition-colors hover:text-emerald-400"
+            aria-label={done ? 'Mark incomplete' : 'Mark complete'}
+          >
+            {done ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            ) : (
+              <Circle className="h-4 w-4" />
+            )}
+          </button>
+
+          {isEditing ? (
+            <input
+              type="text"
+              value={editingText}
+              autoFocus
+              onChange={(e) => setEditingText(e.target.value)}
+              onBlur={commitEdit}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitEdit();
+                if (e.key === 'Escape') {
+                  setEditingId(null);
+                  setEditingText('');
+                }
+              }}
+              className="min-w-0 flex-1 rounded border border-amber-500/50 bg-slate-900 px-2 py-0.5 text-sm text-slate-100 outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => startEditing(item)}
+              className={`min-w-[120px] flex-1 text-left text-sm ${
+                done ? 'text-slate-500 line-through' : 'text-slate-200'
+              }`}
+              title="Click to rename"
+            >
+              <span>{item.text}</span>
+              {item.problemId && (() => {
+                const linkedProb = problems.find((p) => p.id === item.problemId);
+                if (!linkedProb) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveProblemId(linkedProb.id);
+                    }}
+                    title={`Fix for problem: ${linkedProb.title} — click to open Case File`}
+                    className="ml-2 inline-flex items-center gap-1 rounded-full border border-orange-500/35 bg-orange-500/15 hover:bg-orange-500/25 px-1.5 py-0.5 text-[10px] font-bold text-orange-300 align-middle transition-colors max-w-[160px]"
+                  >
+                    <Wrench className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">Fix: {linkedProb.title}</span>
+                  </button>
+                );
+              })()}
+              {item.recurrence === 'none' && item.sourceDailyDate && (
+                <span
+                  className="ml-2 inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 align-middle"
+                  title={`Auto-remembered from ${item.sourceDailyDate} Daily Mission (dismiss anytime if no longer relevant)`}
+                >
+                  Day {item.sourceDailyDate.slice(5)}
+                </span>
+              )}
+              {dueStatus === 'due_today' && (
+                <span className="ml-2 inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 align-middle">
+                  Due Today
+                </span>
+              )}
+              {dueStatus === 'overdue' && (
+                <span className="ml-2 inline-flex items-center rounded-full border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-300 align-middle">
+                  Overdue
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Schedule Picker for Weekly (Mon–Sun) and Monthly (1st–28th / Last day) */}
+          {item.recurrence === 'weekly' && (
+            <select
+              value={typeof item.scheduleWeekday === 'number' ? String(item.scheduleWeekday) : ''}
+              onChange={(e) => handleChangeWeeklySchedule(item.id, e.target.value)}
+              aria-label="Scheduled weekday"
+              title="Schedule day of week (auto-surfaces in Daily Plan on that day)"
+              className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold outline-none transition-colors ${
+                typeof item.scheduleWeekday === 'number'
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                  : 'border-slate-800 bg-slate-900 text-slate-500 hover:border-slate-700 hover:text-slate-300'
+              }`}
+            >
+              <option value="">Any day</option>
+              {WEEKDAY_OPTIONS.map((w) => (
+                <option key={w.value} value={String(w.value)}>
+                  {w.short}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {item.recurrence === 'monthly' && (
+            <select
+              value={item.scheduleDayOfMonth !== undefined ? String(item.scheduleDayOfMonth) : ''}
+              onChange={(e) => handleChangeMonthlySchedule(item.id, e.target.value)}
+              aria-label="Scheduled day of month"
+              title="Schedule day of month (auto-surfaces in Daily Plan on that day)"
+              className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold outline-none transition-colors ${
+                item.scheduleDayOfMonth !== undefined
+                  ? 'border-purple-500/35 bg-purple-500/10 text-purple-300'
+                  : 'border-slate-800 bg-slate-900 text-slate-500 hover:border-slate-700 hover:text-slate-300'
+              }`}
+            >
+              <option value="">Any day</option>
+              {MONTHLY_DAY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* 1-Click Pull to Daily Plan Button (Weekly, Monthly & One-Off) */}
+          {canPullToDaily && (
+            <button
+              type="button"
+              onClick={() => handlePullToDailyPlan(item)}
+              title={
+                inDaily
+                  ? `In ${selectedDate} Daily Plan — click to open Daily Plan`
+                  : `Pull into ${selectedDate} Daily Plan`
+              }
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                inDaily
+                  ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'border-amber-500/30 bg-slate-900 text-amber-300 hover:bg-amber-500/15'
+              }`}
+            >
+              {!inDaily && <ArrowDownToLine className="h-2.5 w-2.5" />}
+              <span>{inDaily ? `✓ In ${selectedDate.slice(5)}` : `+ Day`}</span>
+            </button>
+          )}
+
+          {item.recurrence !== 'none' && consistency && consistency.windowSize > 0 && (
+            <span
+              title={`Rolling consistency: ${consistency.done}/${consistency.windowSize}${consistency.unit} (${consistency.pct}%) — missing 1 day dips % instead of resetting to 0`}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold ${
+                consistency.pct >= 80
+                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                  : consistency.pct >= 60
+                  ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+              }`}
+            >
+              <span>{consistency.pct}%</span>
+              <span className="text-[10px] opacity-75">
+                ({consistency.done}/{consistency.windowSize}{consistency.unit})
+              </span>
+            </span>
+          )}
+
+          <select
+            value={item.recurrence}
+            onChange={(e) => handleChangeRecurrence(item.id, e.target.value as ChecklistRecurrence)}
+            aria-label="Task recurrence"
+            className="shrink-0 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-400 outline-none hover:border-slate-700 hover:text-slate-200"
+          >
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+            {caps.repsBoard && <option value="tally">Reps Board</option>}
+            <option value="none">One-Off</option>
+            <option value="on_hold">On Hold</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => handleDeleteItem(item.id)}
+            className={`shrink-0 text-slate-500 transition-opacity hover:text-rose-400 ${
+              item.recurrence === 'none'
+                ? 'opacity-70 sm:opacity-45 sm:group-hover:opacity-100'
+                : 'opacity-0 group-hover:opacity-100'
+            }`}
+            title={
+              item.recurrence === 'none'
+                ? 'Dismiss / delete task (will not reappear)'
+                : 'Delete task'
+            }
+            aria-label={item.recurrence === 'none' ? 'Dismiss task' : 'Delete task'}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      );
+    };
 
     return (
       <div
@@ -891,233 +1135,84 @@ export const ChecklistView: React.FC = () => {
 
         {!isCollapsed && (
           <>
+        {section.recurrence === 'none' ? (
+          <>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between px-0.5 pb-0.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300/90">
+                  To Do ({openItems.length})
+                </span>
+              </div>
+              {openItems.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-800 px-3 py-3.5 text-center text-xs text-slate-500">
+                  {doneItems.length > 0 ? 'All one-off tasks done' : 'No tasks yet'}
+                </div>
+              ) : (
+                openItems.map(renderTaskRow)
+              )}
+            </div>
+
+            <form onSubmit={(e) => handleAddItem(section.recurrence, e)} className="mt-3 flex items-center gap-2">
+              <input
+                type="text"
+                value={drafts[section.recurrence]}
+                onChange={(e) =>
+                  setDrafts((prev) => ({
+                    ...prev,
+                    [section.recurrence]: e.target.value
+                  }))
+                }
+                placeholder={section.placeholder}
+                className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/50"
+              />
+              <button
+                type="submit"
+                disabled={!drafts[section.recurrence].trim()}
+                className="inline-flex shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 transition-colors hover:border-amber-500/40 hover:bg-amber-500/15 hover:text-amber-300 disabled:opacity-40"
+                aria-label={`Add ${section.title} task`}
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </form>
+
+            {doneItems.length > 0 && (
+              <div className="mt-4 pt-3 border-t border-slate-800/80 space-y-2">
+                <button
+                  type="button"
+                  onClick={toggleOneOffDoneCollapsed}
+                  aria-expanded={!isOneOffDoneCollapsed}
+                  className="w-full flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/60 hover:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-400 hover:text-slate-200 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400/80" />
+                    <span>Done ({doneItems.length})</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px]">
+                    <span>{isOneOffDoneCollapsed ? 'Show' : 'Hide'}</span>
+                    {isOneOffDoneCollapsed ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+                </button>
+                {!isOneOffDoneCollapsed && (
+                  <div className="space-y-1.5">
+                    {doneItems.map(renderTaskRow)}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
         <div className="flex-1 space-y-1.5">
           {items.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-800 px-3 py-4 text-center text-xs text-slate-500">
               No tasks yet
             </div>
           ) : (
-            items.map((item) => {
-              const done = isItemDone(item);
-              const consistency = consistencyById.get(item.id);
-              const isEditing = editingId === item.id;
-              const canPullToDaily =
-                item.recurrence === 'weekly' ||
-                item.recurrence === 'monthly' ||
-                item.recurrence === 'none';
-              const inDaily = canPullToDaily ? isChecklistItemInDailyPlan(item) : false;
-              const dueStatus =
-                item.recurrence === 'weekly' || item.recurrence === 'monthly'
-                  ? getChecklistDueStatus(item, selectedDate, selectedWeekId)
-                  : 'anytime';
-
-              return (
-                <div
-                  key={item.id}
-                  className={`group flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
-                    done
-                      ? 'border-slate-800/70 bg-slate-950/40'
-                      : dueStatus === 'due_today'
-                      ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-500/60'
-                      : dueStatus === 'overdue'
-                      ? 'border-rose-500/35 bg-rose-500/5 hover:border-rose-500/50'
-                      : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleToggleItem(item.id)}
-                    className="shrink-0 text-slate-400 transition-colors hover:text-emerald-400"
-                    aria-label={done ? 'Mark incomplete' : 'Mark complete'}
-                  >
-                    {done ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    ) : (
-                      <Circle className="h-4 w-4" />
-                    )}
-                  </button>
-
-                  {isEditing ? (
-                    <input
-                      type="text"
-                      value={editingText}
-                      autoFocus
-                      onChange={(e) => setEditingText(e.target.value)}
-                      onBlur={commitEdit}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitEdit();
-                        if (e.key === 'Escape') {
-                          setEditingId(null);
-                          setEditingText('');
-                        }
-                      }}
-                      className="min-w-0 flex-1 rounded border border-amber-500/50 bg-slate-900 px-2 py-0.5 text-sm text-slate-100 outline-none"
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => startEditing(item)}
-                      className={`min-w-[120px] flex-1 text-left text-sm ${
-                        done ? 'text-slate-500 line-through' : 'text-slate-200'
-                      }`}
-                      title="Click to rename"
-                    >
-                      <span>{item.text}</span>
-                      {item.problemId && (() => {
-                        const linkedProb = problems.find((p) => p.id === item.problemId);
-                        if (!linkedProb) return null;
-                        return (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveProblemId(linkedProb.id);
-                            }}
-                            title={`Fix for problem: ${linkedProb.title} — click to open Case File`}
-                            className="ml-2 inline-flex items-center gap-1 rounded-full border border-orange-500/35 bg-orange-500/15 hover:bg-orange-500/25 px-1.5 py-0.5 text-[10px] font-bold text-orange-300 align-middle transition-colors max-w-[160px]"
-                          >
-                            <Wrench className="h-2.5 w-2.5 shrink-0" />
-                            <span className="truncate">Fix: {linkedProb.title}</span>
-                          </button>
-                        );
-                      })()}
-                      {item.recurrence === 'none' && item.sourceDailyDate && (
-                        <span
-                          className="ml-2 inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 align-middle"
-                          title={`Auto-remembered from ${item.sourceDailyDate} Daily Mission (dismiss anytime if no longer relevant)`}
-                        >
-                          Day {item.sourceDailyDate.slice(5)}
-                        </span>
-                      )}
-                      {dueStatus === 'due_today' && (
-                        <span className="ml-2 inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 align-middle">
-                          Due Today
-                        </span>
-                      )}
-                      {dueStatus === 'overdue' && (
-                        <span className="ml-2 inline-flex items-center rounded-full border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-300 align-middle">
-                          Overdue
-                        </span>
-                      )}
-                    </button>
-                  )}
-
-                  {/* Schedule Picker for Weekly (Mon–Sun) and Monthly (1st–28th / Last day) */}
-                  {item.recurrence === 'weekly' && (
-                    <select
-                      value={typeof item.scheduleWeekday === 'number' ? String(item.scheduleWeekday) : ''}
-                      onChange={(e) => handleChangeWeeklySchedule(item.id, e.target.value)}
-                      aria-label="Scheduled weekday"
-                      title="Schedule day of week (auto-surfaces in Daily Plan on that day)"
-                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold outline-none transition-colors ${
-                        typeof item.scheduleWeekday === 'number'
-                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                          : 'border-slate-800 bg-slate-900 text-slate-500 hover:border-slate-700 hover:text-slate-300'
-                      }`}
-                    >
-                      <option value="">Any day</option>
-                      {WEEKDAY_OPTIONS.map((w) => (
-                        <option key={w.value} value={String(w.value)}>
-                          {w.short}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  {item.recurrence === 'monthly' && (
-                    <select
-                      value={item.scheduleDayOfMonth !== undefined ? String(item.scheduleDayOfMonth) : ''}
-                      onChange={(e) => handleChangeMonthlySchedule(item.id, e.target.value)}
-                      aria-label="Scheduled day of month"
-                      title="Schedule day of month (auto-surfaces in Daily Plan on that day)"
-                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold outline-none transition-colors ${
-                        item.scheduleDayOfMonth !== undefined
-                          ? 'border-purple-500/35 bg-purple-500/10 text-purple-300'
-                          : 'border-slate-800 bg-slate-900 text-slate-500 hover:border-slate-700 hover:text-slate-300'
-                      }`}
-                    >
-                      <option value="">Any day</option>
-                      {MONTHLY_DAY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  {/* 1-Click Pull to Daily Plan Button (Weekly, Monthly & One-Off) */}
-                  {canPullToDaily && (
-                    <button
-                      type="button"
-                      onClick={() => handlePullToDailyPlan(item)}
-                      title={
-                        inDaily
-                          ? `In ${selectedDate} Daily Plan — click to open Daily Plan`
-                          : `Pull into ${selectedDate} Daily Plan`
-                      }
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                        inDaily
-                          ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                          : 'border-amber-500/30 bg-slate-900 text-amber-300 hover:bg-amber-500/15'
-                      }`}
-                    >
-                      {!inDaily && <ArrowDownToLine className="h-2.5 w-2.5" />}
-                      <span>{inDaily ? `✓ In ${selectedDate.slice(5)}` : `+ Day`}</span>
-                    </button>
-                  )}
-
-                  {item.recurrence !== 'none' && consistency && consistency.windowSize > 0 && (
-                    <span
-                      title={`Rolling consistency: ${consistency.done}/${consistency.windowSize}${consistency.unit} (${consistency.pct}%) — missing 1 day dips % instead of resetting to 0`}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold ${
-                        consistency.pct >= 80
-                          ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                          : consistency.pct >= 60
-                          ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
-                          : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                      }`}
-                    >
-                      <span>{consistency.pct}%</span>
-                      <span className="text-[10px] opacity-75">
-                        ({consistency.done}/{consistency.windowSize}{consistency.unit})
-                      </span>
-                    </span>
-                  )}
-
-                  <select
-                    value={item.recurrence}
-                    onChange={(e) => handleChangeRecurrence(item.id, e.target.value as ChecklistRecurrence)}
-                    aria-label="Task recurrence"
-                    className="shrink-0 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-400 outline-none hover:border-slate-700 hover:text-slate-200"
-                  >
-                    <option value="daily">Daily</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                    {caps.repsBoard && <option value="tally">Reps Board</option>}
-                    <option value="none">One-Off</option>
-                    <option value="on_hold">On Hold</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteItem(item.id)}
-                    className={`shrink-0 text-slate-500 transition-opacity hover:text-rose-400 ${
-                      item.recurrence === 'none'
-                        ? 'opacity-70 sm:opacity-45 sm:group-hover:opacity-100'
-                        : 'opacity-0 group-hover:opacity-100'
-                    }`}
-                    title={
-                      item.recurrence === 'none'
-                        ? 'Dismiss / delete task (will not reappear)'
-                        : 'Delete task'
-                    }
-                    aria-label={item.recurrence === 'none' ? 'Dismiss task' : 'Delete task'}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              );
-            })
+            items.map(renderTaskRow)
           )}
         </div>
 
@@ -1175,6 +1270,8 @@ export const ChecklistView: React.FC = () => {
             <Plus className="h-4 w-4" />
           </button>
         </form>
+          </>
+        )}
           </>
         )}
       </div>
