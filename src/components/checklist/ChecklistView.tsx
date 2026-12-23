@@ -8,7 +8,7 @@ import {
   findBestWeeklyPlanForDate,
   getWeekNumberForDate
 } from '../../context/StorageContext';
-import { ChecklistItem, ChecklistRecurrence, PriorityScale } from '../../types/schema';
+import { ChecklistItem, ChecklistRecurrence, OneOffKind, PriorityScale } from '../../types/schema';
 import {
   WEEKDAY_OPTIONS,
   MONTHLY_DAY_OPTIONS,
@@ -17,8 +17,10 @@ import {
 import {
   EISENHOWER_META,
   EisenhowerTier,
+  ONE_OFF_KIND_META,
   PRIORITY_SCALE_META,
   computeEisenhowerPriority,
+  resolveOneOffKind,
   sortByEisenhowerPriority
 } from '../../lib/taskPriority';
 import { useRetractable } from '../../lib/useRetractable';
@@ -38,14 +40,17 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  CornerDownRight,
   Flame,
   Hash,
+  Lightbulb,
   ListChecks,
   Minus,
   PauseCircle,
   Play,
   Plus,
   Repeat,
+  Search,
   Target,
   Timer,
   Trash2,
@@ -318,8 +323,12 @@ export const ChecklistView: React.FC = () => {
   const [recentlyIncrementedId, setRecentlyIncrementedId] = useState<string | null>(null);
   const [draftOneOffUrgency, setDraftOneOffUrgency] = useState<'' | '1' | '2' | '3'>('');
   const [draftOneOffImportance, setDraftOneOffImportance] = useState<'' | '1' | '2' | '3'>('');
+  const [draftOneOffKind, setDraftOneOffKind] = useState<OneOffKind>('task');
+  const [oneOffKindTab, setOneOffKindTab] = useState<'all' | OneOffKind>('all');
   const [oneOffPriorityFilter, setOneOffPriorityFilter] = useState<'all' | EisenhowerTier | 'unrated'>('all');
   const [oneOffSortByPriority, setOneOffSortByPriority] = useState<boolean>(true);
+  const [expandedSubTaskIds, setExpandedSubTaskIds] = useState<Record<string, boolean>>({});
+  const [subTaskDrafts, setSubTaskDrafts] = useState<Record<string, string>>({});
 
   const [isDailyTasksRetracted, toggleDailyTasksRetracted] = useRetractable('checklist_daily_tasks', false);
   const [isRecurringGroupRetracted, toggleRecurringGroupRetracted] = useRetractable('checklist_recurring_group', false);
@@ -589,10 +598,11 @@ export const ChecklistView: React.FC = () => {
         draftMonthlyDay === 'last' ? 'last' : parseInt(draftMonthlyDay, 10);
     }
 
-    const priorityProps: Pick<ChecklistItem, 'urgency' | 'importance'> = {};
+    const priorityProps: Pick<ChecklistItem, 'urgency' | 'importance' | 'oneOffKind'> = {};
     if (recurrence === 'none') {
       if (draftOneOffUrgency) priorityProps.urgency = Number(draftOneOffUrgency) as PriorityScale;
       if (draftOneOffImportance) priorityProps.importance = Number(draftOneOffImportance) as PriorityScale;
+      priorityProps.oneOffKind = draftOneOffKind;
     }
 
     const newItem: ChecklistItem = {
@@ -639,6 +649,77 @@ export const ChecklistView: React.FC = () => {
       item.id === itemId ? { ...item, [field]: parsed } : item
     );
     saveChecklistItems(updated);
+  };
+
+  const handleChangeOneOffKind = (itemId: string, kind: OneOffKind) => {
+    saveChecklistItems(
+      checklistItems.map((item) =>
+        item.id === itemId ? { ...item, oneOffKind: kind } : item
+      )
+    );
+  };
+
+  const handleAddOneOffSubTask = (itemId: string, rawText: string) => {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*([•\-–—*]|\d+[\.\)])\s*/, '').trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    const now = Date.now();
+    const additions = lines.map((text, idx) => ({
+      id: `sub_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      completed: false
+    }));
+    saveChecklistItems(
+      checklistItems.map((item) =>
+        item.id === itemId
+          ? { ...item, subTasks: [...(item.subTasks || []), ...additions] }
+          : item
+      )
+    );
+    setSubTaskDrafts((prev) => ({ ...prev, [itemId]: '' }));
+    setExpandedSubTaskIds((prev) => ({ ...prev, [itemId]: true }));
+  };
+
+  const handleToggleOneOffSubTask = (itemId: string, subId: string) => {
+    saveChecklistItems(
+      checklistItems.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              subTasks: (item.subTasks || []).map((s) =>
+                s.id === subId ? { ...s, completed: !s.completed } : s
+              )
+            }
+          : item
+      )
+    );
+  };
+
+  const handleRenameOneOffSubTask = (itemId: string, subId: string, text: string) => {
+    saveChecklistItems(
+      checklistItems.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              subTasks: (item.subTasks || []).map((s) =>
+                s.id === subId ? { ...s, text } : s
+              )
+            }
+          : item
+      )
+    );
+  };
+
+  const handleDeleteOneOffSubTask = (itemId: string, subId: string) => {
+    saveChecklistItems(
+      checklistItems.map((item) => {
+        if (item.id !== itemId) return item;
+        const remaining = (item.subTasks || []).filter((s) => s.id !== subId);
+        return { ...item, subTasks: remaining.length > 0 ? remaining : undefined };
+      })
+    );
   };
 
   const handleDeleteItem = (itemId: string) => {
@@ -828,7 +909,24 @@ export const ChecklistView: React.FC = () => {
         ? toggleMonthlyRecRetracted
         : toggleOneOffCollapsed;
 
-    const rawOpenItems = section.recurrence === 'none' ? items.filter((i) => !isItemDone(i)) : items;
+    const kindScopedItems =
+      section.recurrence === 'none' && oneOffKindTab !== 'all'
+        ? items.filter((i) => resolveOneOffKind(i) === oneOffKindTab)
+        : items;
+    const oneOffKindCounts =
+      section.recurrence === 'none'
+        ? {
+            all: items.filter((i) => !isItemDone(i)).length,
+            task: items.filter((i) => !isItemDone(i) && resolveOneOffKind(i) === 'task').length,
+            idea: items.filter((i) => !isItemDone(i) && resolveOneOffKind(i) === 'idea').length,
+            research: items.filter((i) => !isItemDone(i) && resolveOneOffKind(i) === 'research').length
+          }
+        : null;
+
+    const rawOpenItems =
+      section.recurrence === 'none'
+        ? kindScopedItems.filter((i) => !isItemDone(i))
+        : items;
     const sortedOpenItems =
       section.recurrence === 'none' && oneOffSortByPriority
         ? sortByEisenhowerPriority(rawOpenItems)
@@ -841,12 +939,13 @@ export const ChecklistView: React.FC = () => {
             return p?.tier === oneOffPriorityFilter;
           })
         : sortedOpenItems;
-    const doneItems = section.recurrence === 'none' ? items.filter(isItemDone) : [];
+    const doneItems =
+      section.recurrence === 'none' ? kindScopedItems.filter(isItemDone) : [];
     const openCount = items.length - sectionDone;
     const p1OpenCount =
       section.recurrence === 'none'
-        ? rawOpenItems.filter(
-            (i) => computeEisenhowerPriority(i.urgency, i.importance)?.tier === 'p1'
+        ? items.filter(
+            (i) => !isItemDone(i) && computeEisenhowerPriority(i.urgency, i.importance)?.tier === 'p1'
           ).length
         : 0;
 
@@ -864,12 +963,22 @@ export const ChecklistView: React.FC = () => {
           ? getChecklistDueStatus(item, selectedDate, selectedWeekId)
           : 'anytime';
 
+      const isOneOff = item.recurrence === 'none';
+      const itemKind = isOneOff ? resolveOneOffKind(item) : 'task';
+      const subTasks = isOneOff ? item.subTasks || [] : [];
+      const subDoneCount = subTasks.filter((s) => s.completed).length;
+      const isSubExpanded = isOneOff && Boolean(expandedSubTaskIds[item.id]);
+
       return (
         <div
           key={item.id}
-          className={`group flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+          className={`group rounded-lg border transition-colors ${
             done
               ? 'border-slate-800/70 bg-slate-950/40'
+              : isOneOff && itemKind === 'idea'
+              ? 'border-violet-500/30 bg-violet-500/[0.04] hover:border-violet-500/50'
+              : isOneOff && itemKind === 'research'
+              ? 'border-sky-500/30 bg-sky-500/[0.04] hover:border-sky-500/50'
               : dueStatus === 'due_today'
               ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-500/60'
               : dueStatus === 'overdue'
@@ -877,6 +986,7 @@ export const ChecklistView: React.FC = () => {
               : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
           }`}
         >
+          <div className="flex flex-wrap items-center gap-2 px-2.5 py-2">
           <button
             type="button"
             onClick={() => handleToggleItem(item.id)}
@@ -889,6 +999,23 @@ export const ChecklistView: React.FC = () => {
               <Circle className="h-4 w-4" />
             )}
           </button>
+
+          {isOneOff && subTasks.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedSubTaskIds((prev) => ({ ...prev, [item.id]: !isSubExpanded }))
+              }
+              title={isSubExpanded ? 'Hide sub-tasks' : 'Show sub-tasks'}
+              className="shrink-0 p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+            >
+              {isSubExpanded ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
 
           {isEditing ? (
             <input
@@ -998,11 +1125,45 @@ export const ChecklistView: React.FC = () => {
             </select>
           )}
 
-          {/* 2-Parameter Priority Controls (Urgency × Importance) for One-Off Tasks */}
-          {item.recurrence === 'none' && (() => {
+          {/* Kind Selector (Task / Idea / Research) + Sub-Task Trigger + 2-Parameter Priority (Urgency × Importance) for One-Offs */}
+          {isOneOff && (() => {
             const eisenhower = computeEisenhowerPriority(item.urgency, item.importance);
+            const kindMeta = ONE_OFF_KIND_META[itemKind];
             return (
               <div className="flex flex-wrap items-center gap-1 shrink-0">
+                <select
+                  value={itemKind}
+                  onChange={(e) => handleChangeOneOffKind(item.id, e.target.value as OneOffKind)}
+                  aria-label="Item type (Task, Idea, or Research)"
+                  title="Classify as Task, Idea, or Research"
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-bold outline-none transition-colors cursor-pointer ${kindMeta.badgeCls}`}
+                >
+                  <option value="task">Task</option>
+                  <option value="idea">💡 Idea</option>
+                  <option value="research">🔍 Research</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedSubTaskIds((prev) => ({ ...prev, [item.id]: !isSubExpanded }))
+                  }
+                  title={
+                    subTasks.length > 0
+                      ? `${subDoneCount}/${subTasks.length} sub-tasks — click to toggle`
+                      : 'Break down into sub-tasks'
+                  }
+                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                    subTasks.length > 0 && subDoneCount === subTasks.length
+                      ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                      : subTasks.length > 0 || isSubExpanded
+                      ? 'border-slate-700 bg-slate-800 text-slate-200'
+                      : 'border-slate-800 bg-slate-900 text-slate-500 hover:border-slate-700 hover:text-slate-200'
+                  }`}
+                >
+                  <span>
+                    {subTasks.length > 0 ? `${subDoneCount}/${subTasks.length} sub` : '+ Sub'}
+                  </span>
+                </button>
                 {eisenhower && (
                   <span
                     title={eisenhower.hint}
@@ -1117,6 +1278,77 @@ export const ChecklistView: React.FC = () => {
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
+          </div>
+
+          {/* Collapsible Sub-Tasks Tray for One-Off Items */}
+          {isOneOff && isSubExpanded && (
+            <div className="border-t border-slate-800/70 bg-slate-950/60 px-3 py-2.5 pl-8 space-y-1.5 rounded-b-lg">
+              {subTasks.map((sub) => (
+                <div key={sub.id} className="flex items-center gap-2 text-xs">
+                  <CornerDownRight className="h-3 w-3 text-slate-600 shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => handleToggleOneOffSubTask(item.id, sub.id)}
+                    className="shrink-0 text-slate-400 hover:text-emerald-400 transition-colors"
+                    aria-label={sub.completed ? 'Mark sub-task incomplete' : 'Mark sub-task complete'}
+                  >
+                    {sub.completed ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Circle className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <input
+                    type="text"
+                    value={sub.text}
+                    onChange={(e) => handleRenameOneOffSubTask(item.id, sub.id, e.target.value)}
+                    className={`min-w-0 flex-1 bg-transparent text-xs outline-none focus:text-slate-100 ${
+                      sub.completed ? 'line-through text-slate-500' : 'text-slate-200'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteOneOffSubTask(item.id, sub.id)}
+                    className="p-0.5 text-slate-600 hover:text-rose-400 shrink-0 transition-colors"
+                    title="Delete sub-task"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAddOneOffSubTask(item.id, subTaskDrafts[item.id] || '');
+                }}
+                className="flex items-center gap-1.5 pt-1"
+              >
+                <input
+                  type="text"
+                  value={subTaskDrafts[item.id] || ''}
+                  onChange={(e) =>
+                    setSubTaskDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                  }
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData.getData('text');
+                    if (pasted.includes('\n')) {
+                      e.preventDefault();
+                      handleAddOneOffSubTask(item.id, pasted);
+                    }
+                  }}
+                  placeholder="Add sub-task (Enter or paste multiple lines)..."
+                  className="min-w-0 flex-1 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/45"
+                />
+                <button
+                  type="submit"
+                  disabled={!(subTaskDrafts[item.id] || '').trim()}
+                  className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700 disabled:opacity-40 shrink-0"
+                >
+                  Add
+                </button>
+              </form>
+            </div>
+          )}
         </div>
       );
     };
@@ -1226,10 +1458,47 @@ export const ChecklistView: React.FC = () => {
           <>
         {section.recurrence === 'none' ? (
           <>
+            {/* Kind Sub-Tabs: All · Tasks · Ideas · Research */}
+            {oneOffKindCounts && (
+              <div className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 pb-2.5">
+                {(
+                  [
+                    { id: 'all', label: `All (${oneOffKindCounts.all})`, icon: ListChecks, activeCls: 'border-amber-500/40 bg-amber-500/15 text-amber-200' },
+                    { id: 'task', label: `Tasks (${oneOffKindCounts.task})`, icon: CheckCircle2, activeCls: ONE_OFF_KIND_META.task.tabActiveCls },
+                    { id: 'idea', label: `Ideas (${oneOffKindCounts.idea})`, icon: Lightbulb, activeCls: ONE_OFF_KIND_META.idea.tabActiveCls },
+                    { id: 'research', label: `Research (${oneOffKindCounts.research})`, icon: Search, activeCls: ONE_OFF_KIND_META.research.tabActiveCls }
+                  ] as const
+                ).map((t) => {
+                  const Icon = t.icon;
+                  const active = oneOffKindTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setOneOffKindTab(t.id);
+                        if (t.id !== 'all') setDraftOneOffKind(t.id);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                        active
+                          ? t.activeCls
+                          : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300/90">
-                  To Do ({rawOpenItems.length})
+                  {oneOffKindTab === 'all'
+                    ? `To Do (${rawOpenItems.length})`
+                    : `${ONE_OFF_KIND_META[oneOffKindTab].pluralLabel} To Do (${rawOpenItems.length})`}
                 </span>
                 <div className="flex flex-wrap items-center gap-1">
                   {(
@@ -1278,10 +1547,10 @@ export const ChecklistView: React.FC = () => {
               {openItems.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-slate-800 px-3 py-3.5 text-center text-xs text-slate-500">
                   {oneOffPriorityFilter !== 'all'
-                    ? 'No open tasks match this priority filter'
+                    ? 'No open items match this priority filter'
                     : doneItems.length > 0
-                    ? 'All one-off tasks done'
-                    : 'No tasks yet'}
+                    ? `All ${oneOffKindTab === 'all' ? 'one-off' : ONE_OFF_KIND_META[oneOffKindTab].pluralLabel.toLowerCase()} items done`
+                    : `No ${oneOffKindTab === 'all' ? 'one-off' : ONE_OFF_KIND_META[oneOffKindTab].pluralLabel.toLowerCase()} items yet`}
                 </div>
               ) : (
                 <div className="space-y-1.5">
@@ -1291,6 +1560,17 @@ export const ChecklistView: React.FC = () => {
             </div>
 
             <form onSubmit={(e) => handleAddItem(section.recurrence, e)} className="mt-3 flex flex-wrap items-center gap-2">
+              <select
+                value={draftOneOffKind}
+                onChange={(e) => setDraftOneOffKind(e.target.value as OneOffKind)}
+                aria-label="New one-off item type"
+                title="Choose whether this is a Task, Idea, or Research"
+                className={`shrink-0 rounded-lg border px-2 py-1.5 text-xs font-bold outline-none ${ONE_OFF_KIND_META[draftOneOffKind].badgeCls}`}
+              >
+                <option value="task">Task</option>
+                <option value="idea">💡 Idea</option>
+                <option value="research">🔍 Research</option>
+              </select>
               <input
                 type="text"
                 value={drafts[section.recurrence]}
@@ -1300,7 +1580,7 @@ export const ChecklistView: React.FC = () => {
                     [section.recurrence]: e.target.value
                   }))
                 }
-                placeholder={section.placeholder}
+                placeholder={ONE_OFF_KIND_META[draftOneOffKind].placeholder}
                 className="min-w-[180px] flex-1 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/50"
               />
               <select

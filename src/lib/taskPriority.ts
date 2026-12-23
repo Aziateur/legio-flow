@@ -1,4 +1,45 @@
-import { ChecklistItem, PriorityScale } from '../types/schema';
+import { ChecklistItem, OneOffKind, PriorityScale } from '../types/schema';
+
+export const ONE_OFF_KIND_META: Record<
+  OneOffKind,
+  {
+    id: OneOffKind;
+    label: string;
+    pluralLabel: string;
+    badgeCls: string;
+    tabActiveCls: string;
+    placeholder: string;
+  }
+> = {
+  task: {
+    id: 'task',
+    label: 'Task',
+    pluralLabel: 'Tasks',
+    badgeCls: 'border-slate-700 bg-slate-900 text-slate-300',
+    tabActiveCls: 'border-amber-500/40 bg-amber-500/15 text-amber-200',
+    placeholder: 'Add one-off task...'
+  },
+  idea: {
+    id: 'idea',
+    label: 'Idea',
+    pluralLabel: 'Ideas',
+    badgeCls: 'border-violet-500/40 bg-violet-500/15 text-violet-200',
+    tabActiveCls: 'border-violet-500/45 bg-violet-500/20 text-violet-200',
+    placeholder: 'Capture an idea...'
+  },
+  research: {
+    id: 'research',
+    label: 'Research',
+    pluralLabel: 'Research',
+    badgeCls: 'border-sky-500/40 bg-sky-500/15 text-sky-200',
+    tabActiveCls: 'border-sky-500/45 bg-sky-500/20 text-sky-200',
+    placeholder: 'Add topic or link to research...'
+  }
+};
+
+export function resolveOneOffKind(item: Pick<ChecklistItem, 'oneOffKind'>): OneOffKind {
+  return item.oneOffKind === 'idea' || item.oneOffKind === 'research' ? item.oneOffKind : 'task';
+}
 
 export type EisenhowerTier = 'p1' | 'p2' | 'p3' | 'p4';
 

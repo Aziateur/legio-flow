@@ -367,6 +367,13 @@ export interface ChecklistCategory {
 }
 
 export type PriorityScale = 1 | 2 | 3; // 1 = Low, 2 = Medium, 3 = High
+export type OneOffKind = 'task' | 'idea' | 'research';
+
+export interface ChecklistSubTask {
+  id: string;
+  text: string;
+  completed: boolean;
+}
 
 export interface ChecklistItem {
   id: string;
@@ -377,6 +384,8 @@ export interface ChecklistItem {
   pausedAt?: string; // YYYY-MM-DD when moved to 'on_hold'
   completed: boolean; // Used when recurrence === 'none'
   completedAt?: string; // YYYY-MM-DD when a One-Off task was marked done (used in End-of-Week Review)
+  oneOffKind?: OneOffKind; // Classifies a One-Off item as 'task' (default), 'idea', or 'research'
+  subTasks?: ChecklistSubTask[]; // Nested sub-tasks for breaking down a One-Off item
   urgency?: PriorityScale; // 2-parameter Priority: Urgency level (1 Low · 2 Med · 3 High)
   importance?: PriorityScale; // 2-parameter Priority: Importance level (1 Low · 2 Med · 3 High)
   completedPeriods?: string[]; // Stores 'YYYY-MM-DD' for daily/tally logs, 'week_N' for weekly, 'YYYY-MM' for monthly
