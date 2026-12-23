@@ -7,6 +7,8 @@ import {
   DailyChecklistDayState
 } from '../../context/StorageContext';
 import { WeeklyPlan } from '../../types/schema';
+import { useRetractable } from '../../lib/useRetractable';
+import { RetractButton } from '../common/RetractButton';
 import {
   Table,
   Timer,
@@ -114,6 +116,8 @@ export const SpreadsheetMatrixView: React.FC = () => {
   const [scopeMode, setScopeMode] = useState<'full_year' | 'active_only'>('active_only');
   const [selectedYear, setSelectedYear] = useState<number>(currentYearNum);
   const [consistencyTab, setConsistencyTab] = useState<'weekly' | 'monthly' | 'quarterly' | 'yearly'>('monthly');
+  const [archiveRetracted, toggleArchiveRetracted] = useRetractable('matrix_consistency_archive', false);
+  const [gridRetracted, toggleGridRetracted] = useRetractable('matrix_calendar_grid', false);
   const currentWeekRowRef = useRef<HTMLTableRowElement | null>(null);
 
   const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -544,35 +548,42 @@ export const SpreadsheetMatrixView: React.FC = () => {
             </button>
           </div>
 
-          {/* Detailed vs Compact Year Map Toggle */}
-          <div className="flex items-center space-x-1 p-1 rounded-2xl bg-slate-950 border border-slate-800">
-            <button
-              type="button"
-              onClick={() => setViewMode('detailed')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                viewMode === 'detailed'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              <span>Detailed</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('compact');
-                setScopeMode('full_year');
-              }}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                viewMode === 'compact'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Year Map</span>
-            </button>
+          {/* Detailed vs Compact Year Map Toggle + Calendar Grid Retract */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center space-x-1 p-1 rounded-2xl bg-slate-950 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setViewMode('detailed')}
+                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  viewMode === 'detailed'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Detailed</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('compact');
+                  setScopeMode('full_year');
+                }}
+                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  viewMode === 'compact'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Year Map</span>
+              </button>
+            </div>
+            <RetractButton
+              isRetracted={gridRetracted}
+              onToggle={toggleGridRetracted}
+              label="Calendar Grid"
+            />
           </div>
         </div>
       </div>
@@ -580,43 +591,59 @@ export const SpreadsheetMatrixView: React.FC = () => {
       {/* Weekly / Monthly / Quarterly / Yearly Consistency History Panel */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
+          <div
+            className="cursor-pointer select-none flex-1 min-w-0"
+            onClick={toggleArchiveRetracted}
+          >
             <span className="text-[10px] font-extrabold uppercase tracking-widest text-amber-400">
               Checklist Consistency Archive
             </span>
             <h3 className="text-sm sm:text-base font-extrabold text-slate-100">
               Weekly · Monthly · Quarterly · Yearly Consistency
             </h3>
-            <p className="text-xs text-slate-400">
-              Your Checklist tab resets on the 1st of every month — all historical periods stay recorded here.
-            </p>
+            {!archiveRetracted && (
+              <p className="text-xs text-slate-400">
+                Your Checklist tab resets on the 1st of every month — all historical periods stay recorded here.
+              </p>
+            )}
           </div>
 
-          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 self-start sm:self-auto">
-            {(
-              [
-                { id: 'weekly', label: 'Weekly' },
-                { id: 'monthly', label: 'Monthly' },
-                { id: 'quarterly', label: 'Quarterly' },
-                { id: 'yearly', label: 'Yearly' }
-              ] as const
-            ).map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setConsistencyTab(tab.id)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
-                  consistencyTab === tab.id
-                    ? 'bg-amber-500 text-slate-950 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {!archiveRetracted && (
+              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1">
+                {(
+                  [
+                    { id: 'weekly', label: 'Weekly' },
+                    { id: 'monthly', label: 'Monthly' },
+                    { id: 'quarterly', label: 'Quarterly' },
+                    { id: 'yearly', label: 'Yearly' }
+                  ] as const
+                ).map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setConsistencyTab(tab.id)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                      consistencyTab === tab.id
+                        ? 'bg-amber-500 text-slate-950 shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <RetractButton
+              isRetracted={archiveRetracted}
+              onToggle={toggleArchiveRetracted}
+              label="Consistency Archive"
+            />
           </div>
         </div>
 
+        {!archiveRetracted && (
+        <>
         {/* 4-Card Summary Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {(
@@ -740,10 +767,12 @@ export const SpreadsheetMatrixView: React.FC = () => {
             </div>
           );
         })()}
+        </>
+        )}
       </div>
 
       {/* Compact Year Map View (All 52–53 Weeks Scannable on One Screen) */}
-      {viewMode === 'compact' ? (
+      {!gridRetracted && (viewMode === 'compact' ? (
         <div className="bg-slate-900 border border-slate-800 rounded-3xl shadow-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -1290,7 +1319,7 @@ export const SpreadsheetMatrixView: React.FC = () => {
             </table>
           </div>
         </div>
-      )}
+      ))}
 
     </div>
   );

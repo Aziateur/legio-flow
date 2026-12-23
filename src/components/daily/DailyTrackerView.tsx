@@ -38,6 +38,8 @@ import { QuickCopyPasteBar } from '../common/QuickCopyPasteBar';
 import { DailyContextBrief } from './DailyContextBrief';
 import { DailySpiritCard } from './DailySpiritCard';
 import { PreFlightGuardrailsStrip } from '../problems/PreFlightGuardrailsStrip';
+import { useRetractable } from '../../lib/useRetractable';
+import { RetractButton } from '../common/RetractButton';
 
 export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemplate: () => void }> = ({
   onOpenGWS,
@@ -70,6 +72,7 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
   const [showChecklistPuller, setShowChecklistPuller] = useState(false);
   const [showHeldPlan, setShowHeldPlan] = useState(false);
   const [pushNotice, setPushNotice] = useState<{ message: string; targetDate: string } | null>(null);
+  const [weekBridgeRetracted, toggleWeekBridgeRetracted] = useRetractable('daily_week_goals_bridge', false);
   const caps = getLevelCapabilities(systemLevel);
 
   // Resolve the exact calendar week for selectedDate so Daily & Weekly are always synchronized
@@ -876,7 +879,10 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
       {systemLevel >= 3 && activeWeeklyPlan && (
         <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-3 shadow-lg">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div className="flex items-center space-x-2 flex-wrap">
+            <div
+              className="flex items-center space-x-2 flex-wrap cursor-pointer select-none flex-1 min-w-0"
+              onClick={toggleWeekBridgeRetracted}
+            >
               <span className="font-extrabold text-slate-100 flex items-center space-x-1.5">
                 <Target className="w-4 h-4 text-amber-400" />
                 <span>
@@ -893,16 +899,25 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setPlanningSubTab('weekly')}
-              className="text-xs font-bold text-amber-400 hover:text-amber-300 flex items-center space-x-1 self-start sm:self-auto"
-            >
-              <span>Open Week {activeWeeklyPlan.weekNumber} Plan</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setPlanningSubTab('weekly')}
+                className="text-xs font-bold text-amber-400 hover:text-amber-300 flex items-center space-x-1"
+              >
+                <span>Open Week {activeWeeklyPlan.weekNumber} Plan</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <RetractButton
+                isRetracted={weekBridgeRetracted}
+                onToggle={toggleWeekBridgeRetracted}
+                label="Week Goals"
+              />
+            </div>
           </div>
 
+          {!weekBridgeRetracted && (
+          <>
           {activeWeeklyPlan.tasks.length > 0 ? (
             <div className="space-y-2.5 pt-1">
               {activeWeeklyPlan.tasks.map((task) => {
@@ -1039,6 +1054,8 @@ export const DailyTrackerView: React.FC<{ onOpenGWS: () => void; onCustomizeTemp
               className="w-full bg-slate-950/70 border border-slate-800/80 focus:border-amber-500/50 rounded-xl px-3 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
             />
           </div>
+          </>
+          )}
         </div>
       )}
 

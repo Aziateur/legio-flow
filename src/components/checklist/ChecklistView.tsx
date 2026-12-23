@@ -8,12 +8,21 @@ import {
   findBestWeeklyPlanForDate,
   getWeekNumberForDate
 } from '../../context/StorageContext';
-import { ChecklistItem, ChecklistRecurrence } from '../../types/schema';
+import { ChecklistItem, ChecklistRecurrence, PriorityScale } from '../../types/schema';
 import {
   WEEKDAY_OPTIONS,
   MONTHLY_DAY_OPTIONS,
   getChecklistDueStatus
 } from '../../lib/checklistSchedule';
+import {
+  EISENHOWER_META,
+  EisenhowerTier,
+  PRIORITY_SCALE_META,
+  computeEisenhowerPriority,
+  sortByEisenhowerPriority
+} from '../../lib/taskPriority';
+import { useRetractable } from '../../lib/useRetractable';
+import { RetractButton } from '../common/RetractButton';
 import { AllowancesBoard } from './AllowancesBoard';
 import { getLevelCapabilities } from '../../lib/levelFeatures';
 import { ProblemWorkbenchModal } from '../problems/ProblemWorkbenchModal';
@@ -307,45 +316,20 @@ export const ChecklistView: React.FC = () => {
   const [editingVolNum, setEditingVolNum] = useState('');
   const [editingVolUnit, setEditingVolUnit] = useState('');
   const [recentlyIncrementedId, setRecentlyIncrementedId] = useState<string | null>(null);
-  const [isOneOffCollapsed, setIsOneOffCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('legio_checklist_oneoff_collapsed') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [isOneOffDoneCollapsed, setIsOneOffDoneCollapsed] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('legio_checklist_oneoff_done_collapsed');
-      return saved === null ? true : saved === 'true';
-    } catch {
-      return true;
-    }
-  });
+  const [draftOneOffUrgency, setDraftOneOffUrgency] = useState<'' | '1' | '2' | '3'>('');
+  const [draftOneOffImportance, setDraftOneOffImportance] = useState<'' | '1' | '2' | '3'>('');
+  const [oneOffPriorityFilter, setOneOffPriorityFilter] = useState<'all' | EisenhowerTier | 'unrated'>('all');
+  const [oneOffSortByPriority, setOneOffSortByPriority] = useState<boolean>(true);
 
-  const toggleOneOffCollapsed = () => {
-    setIsOneOffCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('legio_checklist_oneoff_collapsed', String(next));
-      } catch {
-        // ignore storage restrictions
-      }
-      return next;
-    });
-  };
-
-  const toggleOneOffDoneCollapsed = () => {
-    setIsOneOffDoneCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('legio_checklist_oneoff_done_collapsed', String(next));
-      } catch {
-        // ignore storage restrictions
-      }
-      return next;
-    });
-  };
+  const [isDailyTasksRetracted, toggleDailyTasksRetracted] = useRetractable('checklist_daily_tasks', false);
+  const [isRecurringGroupRetracted, toggleRecurringGroupRetracted] = useRetractable('checklist_recurring_group', false);
+  const [isDailyRecRetracted, toggleDailyRecRetracted] = useRetractable('checklist_sec_daily', false);
+  const [isWeeklyRecRetracted, toggleWeeklyRecRetracted] = useRetractable('checklist_sec_weekly', false);
+  const [isMonthlyRecRetracted, toggleMonthlyRecRetracted] = useRetractable('checklist_sec_monthly', false);
+  const [isOneOffCollapsed, toggleOneOffCollapsed] = useRetractable('checklist_oneoff', false);
+  const [isOneOffDoneCollapsed, toggleOneOffDoneCollapsed] = useRetractable('checklist_oneoff_done', true);
+  const [isOnHoldRetracted, toggleOnHoldRetracted] = useRetractable('checklist_on_hold', false);
+  const [isRepsBoardRetracted, toggleRepsBoardRetracted] = useRetractable('checklist_reps_board', false);
 
   const monthKey = selectedDate.slice(0, 7);
   const weekLabel = selectedWeekId.replace('week_', 'Week ');
@@ -561,7 +545,12 @@ export const ChecklistView: React.FC = () => {
     const updated = checklistItems.map((item) => {
       if (item.id !== itemId) return item;
       if (item.recurrence === 'none') {
-        return { ...item, completed: !item.completed };
+        const nextCompleted = !item.completed;
+        return {
+          ...item,
+          completed: nextCompleted,
+          completedAt: nextCompleted ? todayDate : undefined
+        };
       }
       const key = getPeriodKey(item.recurrence, selectedDate, selectedWeekId);
       const existing = item.completedPeriods || [];
@@ -600,6 +589,12 @@ export const ChecklistView: React.FC = () => {
         draftMonthlyDay === 'last' ? 'last' : parseInt(draftMonthlyDay, 10);
     }
 
+    const priorityProps: Pick<ChecklistItem, 'urgency' | 'importance'> = {};
+    if (recurrence === 'none') {
+      if (draftOneOffUrgency) priorityProps.urgency = Number(draftOneOffUrgency) as PriorityScale;
+      if (draftOneOffImportance) priorityProps.importance = Number(draftOneOffImportance) as PriorityScale;
+    }
+
     const newItem: ChecklistItem = {
       id: `chk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       categoryId:
@@ -614,6 +609,7 @@ export const ChecklistView: React.FC = () => {
       completedPeriods: [],
       ...(recurrence === 'tally' ? { totalCount: 0, ...volProps } : {}),
       ...scheduleProps,
+      ...priorityProps,
       createdAt: todayDate
     };
 
@@ -623,10 +619,26 @@ export const ChecklistView: React.FC = () => {
     setDrafts((prev) => ({ ...prev, [recurrence]: '' }));
     if (recurrence === 'weekly') setDraftWeeklyDay('');
     if (recurrence === 'monthly') setDraftMonthlyDay('');
+    if (recurrence === 'none') {
+      setDraftOneOffUrgency('');
+      setDraftOneOffImportance('');
+    }
     if (recurrence === 'tally') {
       setDraftTallyVolume('');
       setDraftTallyUnit('');
     }
+  };
+
+  const handleUpdateOneOffPriority = (
+    itemId: string,
+    field: 'urgency' | 'importance',
+    rawVal: string
+  ) => {
+    const parsed = rawVal ? (Number(rawVal) as PriorityScale) : undefined;
+    const updated = checklistItems.map((item) =>
+      item.id === itemId ? { ...item, [field]: parsed } : item
+    );
+    saveChecklistItems(updated);
   };
 
   const handleDeleteItem = (itemId: string) => {
@@ -799,11 +811,44 @@ export const ChecklistView: React.FC = () => {
           )
         : null;
 
-    const isCollapsible = section.recurrence === 'none';
-    const isCollapsed = isCollapsible && isOneOffCollapsed;
-    const openItems = section.recurrence === 'none' ? items.filter((i) => !isItemDone(i)) : items;
+    const isCollapsed =
+      section.recurrence === 'daily'
+        ? isDailyRecRetracted
+        : section.recurrence === 'weekly'
+        ? isWeeklyRecRetracted
+        : section.recurrence === 'monthly'
+        ? isMonthlyRecRetracted
+        : isOneOffCollapsed;
+    const toggleSectionCollapsed =
+      section.recurrence === 'daily'
+        ? toggleDailyRecRetracted
+        : section.recurrence === 'weekly'
+        ? toggleWeeklyRecRetracted
+        : section.recurrence === 'monthly'
+        ? toggleMonthlyRecRetracted
+        : toggleOneOffCollapsed;
+
+    const rawOpenItems = section.recurrence === 'none' ? items.filter((i) => !isItemDone(i)) : items;
+    const sortedOpenItems =
+      section.recurrence === 'none' && oneOffSortByPriority
+        ? sortByEisenhowerPriority(rawOpenItems)
+        : rawOpenItems;
+    const openItems =
+      section.recurrence === 'none' && oneOffPriorityFilter !== 'all'
+        ? sortedOpenItems.filter((item) => {
+            const p = computeEisenhowerPriority(item.urgency, item.importance);
+            if (oneOffPriorityFilter === 'unrated') return !p;
+            return p?.tier === oneOffPriorityFilter;
+          })
+        : sortedOpenItems;
     const doneItems = section.recurrence === 'none' ? items.filter(isItemDone) : [];
     const openCount = items.length - sectionDone;
+    const p1OpenCount =
+      section.recurrence === 'none'
+        ? rawOpenItems.filter(
+            (i) => computeEisenhowerPriority(i.urgency, i.importance)?.tier === 'p1'
+          ).length
+        : 0;
 
     const renderTaskRow = (item: ChecklistItem) => {
       const done = isItemDone(item);
@@ -953,6 +998,55 @@ export const ChecklistView: React.FC = () => {
             </select>
           )}
 
+          {/* 2-Parameter Priority Controls (Urgency × Importance) for One-Off Tasks */}
+          {item.recurrence === 'none' && (() => {
+            const eisenhower = computeEisenhowerPriority(item.urgency, item.importance);
+            return (
+              <div className="flex flex-wrap items-center gap-1 shrink-0">
+                {eisenhower && (
+                  <span
+                    title={eisenhower.hint}
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold whitespace-nowrap ${eisenhower.badgeCls}`}
+                  >
+                    {eisenhower.shortLabel}
+                  </span>
+                )}
+                <select
+                  value={item.urgency ? String(item.urgency) : ''}
+                  onChange={(e) => handleUpdateOneOffPriority(item.id, 'urgency', e.target.value)}
+                  aria-label="Task urgency level"
+                  title="Urgency level (time sensitivity: Low / Med / High)"
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-bold outline-none transition-colors cursor-pointer ${
+                    item.urgency
+                      ? PRIORITY_SCALE_META[item.urgency].urgencyCls
+                      : 'border-slate-800 bg-slate-900 text-slate-500 hover:border-slate-700 hover:text-slate-300'
+                  }`}
+                >
+                  <option value="">U: —</option>
+                  <option value="3">U: High</option>
+                  <option value="2">U: Med</option>
+                  <option value="1">U: Low</option>
+                </select>
+                <select
+                  value={item.importance ? String(item.importance) : ''}
+                  onChange={(e) => handleUpdateOneOffPriority(item.id, 'importance', e.target.value)}
+                  aria-label="Task importance level"
+                  title="Importance level (impact on goals: Low / Med / High)"
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-bold outline-none transition-colors cursor-pointer ${
+                    item.importance
+                      ? PRIORITY_SCALE_META[item.importance].importanceCls
+                      : 'border-slate-800 bg-slate-900 text-slate-500 hover:border-slate-700 hover:text-slate-300'
+                  }`}
+                >
+                  <option value="">I: —</option>
+                  <option value="3">I: High</option>
+                  <option value="2">I: Med</option>
+                  <option value="1">I: Low</option>
+                </select>
+              </div>
+            );
+          })()}
+
           {/* 1-Click Pull to Daily Plan Button (Weekly, Monthly & One-Off) */}
           {canPullToDaily && (
             <button
@@ -1034,17 +1128,22 @@ export const ChecklistView: React.FC = () => {
       >
         <div className={`${isCollapsed ? '' : 'mb-3 '}flex items-start justify-between gap-2`}>
           <div
-            className={isCollapsible ? 'cursor-pointer select-none flex-1 min-w-0' : undefined}
-            onClick={isCollapsible ? toggleOneOffCollapsed : undefined}
+            className="cursor-pointer select-none flex-1 min-w-0"
+            onClick={toggleSectionCollapsed}
           >
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-slate-100">{section.title}</h2>
               <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${section.badgeClass}`}>
                 {sectionDone}/{items.length}
               </span>
-              {isCollapsed && openCount > 0 && (
+              {section.recurrence === 'none' && openCount > 0 && (
                 <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
                   {openCount} open
+                </span>
+              )}
+              {section.recurrence === 'none' && p1OpenCount > 0 && (
+                <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-300">
+                  {p1OpenCount} P1 Do Now
                 </span>
               )}
               {sectionAvgPct !== null && (
@@ -1075,84 +1174,123 @@ export const ChecklistView: React.FC = () => {
             )}
           </div>
 
-          {isCollapsible && (
-            <button
-              type="button"
-              onClick={toggleOneOffCollapsed}
-              aria-expanded={!isCollapsed}
-              aria-label={isCollapsed ? 'Expand One-Off Tasks' : 'Retract One-Off Tasks'}
-              title={isCollapsed ? 'Expand One-Off Tasks' : 'Retract One-Off Tasks'}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-700 hover:bg-slate-800 hover:text-slate-100"
-            >
-              <span>{isCollapsed ? 'Expand' : 'Retract'}</span>
-              {isCollapsed ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronUp className="h-3.5 w-3.5" />
-              )}
-            </button>
-          )}
-
-          {section.recurrence === 'weekly' && (
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                disabled={!canGoPrevWeek}
-                onClick={() => prevWeekId && setSelectedWeekId(prevWeekId)}
-                className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-amber-300 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-                title={
-                  prevWeekId
-                    ? `Go to ${prevWeekId.replace('week_', 'Week ')} (e.g. to finish last week's review)`
-                    : 'No previous week'
-                }
-                aria-label="Previous week"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              {selectedWeekId !== todayWeekId && (
+          <div className="flex items-center gap-1 shrink-0">
+            {section.recurrence === 'weekly' && !isCollapsed && (
+              <>
                 <button
                   type="button"
-                  onClick={() => setSelectedDate(todayDate)}
-                  className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-[10px] font-bold text-amber-300 transition-colors"
-                  title={`Jump back to ${todayWeekLabel}`}
+                  disabled={!canGoPrevWeek}
+                  onClick={() => prevWeekId && setSelectedWeekId(prevWeekId)}
+                  className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-amber-300 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                  title={
+                    prevWeekId
+                      ? `Go to ${prevWeekId.replace('week_', 'Week ')} (e.g. to finish last week's review)`
+                      : 'No previous week'
+                  }
+                  aria-label="Previous week"
                 >
-                  Today
+                  <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-              )}
-              <button
-                type="button"
-                disabled={!canGoNextWeek}
-                onClick={() => nextWeekId && setSelectedWeekId(nextWeekId)}
-                className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-amber-300 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-                title={nextWeekId ? `Go to ${nextWeekId.replace('week_', 'Week ')}` : 'Already on latest week'}
-                aria-label="Next week"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+                {selectedWeekId !== todayWeekId && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(todayDate)}
+                    className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-[10px] font-bold text-amber-300 transition-colors"
+                    title={`Jump back to ${todayWeekLabel}`}
+                  >
+                    Today
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!canGoNextWeek}
+                  onClick={() => nextWeekId && setSelectedWeekId(nextWeekId)}
+                  className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-amber-300 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                  title={nextWeekId ? `Go to ${nextWeekId.replace('week_', 'Week ')}` : 'Already on latest week'}
+                  aria-label="Next week"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+            <RetractButton
+              isRetracted={isCollapsed}
+              onToggle={toggleSectionCollapsed}
+              label={section.title}
+              compact={section.recurrence !== 'none'}
+            />
+          </div>
         </div>
 
         {!isCollapsed && (
           <>
         {section.recurrence === 'none' ? (
           <>
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between px-0.5 pb-0.5">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300/90">
-                  To Do ({openItems.length})
+                  To Do ({rawOpenItems.length})
                 </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'p1', label: 'P1 Do Now' },
+                      { id: 'p2', label: 'P2 Schedule' },
+                      { id: 'p3', label: 'P3 Quick' },
+                      { id: 'p4', label: 'P4 Later' },
+                      { id: 'unrated', label: 'Unrated' }
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setOneOffPriorityFilter(f.id)}
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                        oneOffPriorityFilter === f.id
+                          ? f.id === 'p1'
+                            ? EISENHOWER_META.p1.badgeCls
+                            : f.id === 'p2'
+                            ? EISENHOWER_META.p2.badgeCls
+                            : f.id === 'p3'
+                            ? EISENHOWER_META.p3.badgeCls
+                            : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                          : 'border-slate-800 bg-slate-950/70 text-slate-500 hover:text-slate-200'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setOneOffSortByPriority((v) => !v)}
+                    title="Toggle sorting by Urgency × Importance priority vs. order added"
+                    className={`ml-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                      oneOffSortByPriority
+                        ? 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Sort: {oneOffSortByPriority ? 'Priority' : 'Added'}
+                  </button>
+                </div>
               </div>
               {openItems.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-slate-800 px-3 py-3.5 text-center text-xs text-slate-500">
-                  {doneItems.length > 0 ? 'All one-off tasks done' : 'No tasks yet'}
+                  {oneOffPriorityFilter !== 'all'
+                    ? 'No open tasks match this priority filter'
+                    : doneItems.length > 0
+                    ? 'All one-off tasks done'
+                    : 'No tasks yet'}
                 </div>
               ) : (
-                openItems.map(renderTaskRow)
+                <div className="space-y-1.5">
+                  {openItems.map(renderTaskRow)}
+                </div>
               )}
             </div>
 
-            <form onSubmit={(e) => handleAddItem(section.recurrence, e)} className="mt-3 flex items-center gap-2">
+            <form onSubmit={(e) => handleAddItem(section.recurrence, e)} className="mt-3 flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={drafts[section.recurrence]}
@@ -1163,8 +1301,32 @@ export const ChecklistView: React.FC = () => {
                   }))
                 }
                 placeholder={section.placeholder}
-                className="min-w-0 flex-1 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/50"
+                className="min-w-[180px] flex-1 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-sm text-slate-200 placeholder-slate-500 outline-none focus:border-amber-500/50"
               />
+              <select
+                value={draftOneOffUrgency}
+                onChange={(e) => setDraftOneOffUrgency(e.target.value as '' | '1' | '2' | '3')}
+                aria-label="Urgency for new one-off task"
+                title="Urgency level (Low / Med / High)"
+                className="shrink-0 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs font-semibold text-slate-300 outline-none focus:border-rose-500/50"
+              >
+                <option value="">Urgency</option>
+                <option value="3">U: High</option>
+                <option value="2">U: Med</option>
+                <option value="1">U: Low</option>
+              </select>
+              <select
+                value={draftOneOffImportance}
+                onChange={(e) => setDraftOneOffImportance(e.target.value as '' | '1' | '2' | '3')}
+                aria-label="Importance for new one-off task"
+                title="Importance level (Low / Med / High)"
+                className="shrink-0 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs font-semibold text-slate-300 outline-none focus:border-amber-500/50"
+              >
+                <option value="">Importance</option>
+                <option value="3">I: High</option>
+                <option value="2">I: Med</option>
+                <option value="1">I: Low</option>
+              </select>
               <button
                 type="submit"
                 disabled={!drafts[section.recurrence].trim()}
@@ -1398,7 +1560,10 @@ export const ChecklistView: React.FC = () => {
       {effectiveViewFilter === 'all' && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-2">
+            <div
+              className="flex items-center gap-2 cursor-pointer select-none"
+              onClick={toggleDailyTasksRetracted}
+            >
               <Target className="h-4 w-4 text-amber-400" />
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Daily Tasks • {selectedDate}
@@ -1407,18 +1572,26 @@ export const ChecklistView: React.FC = () => {
                 {todayPriorities.filter((p) => p.completed).length}/{todayPriorities.length}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPlanningSubTab('daily');
-                setActiveTab('planning');
-              }}
-              className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors"
-            >
-              Open Daily Plan →
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanningSubTab('daily');
+                  setActiveTab('planning');
+                }}
+                className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors"
+              >
+                Open Daily Plan →
+              </button>
+              <RetractButton
+                isRetracted={isDailyTasksRetracted}
+                onToggle={toggleDailyTasksRetracted}
+                label="Daily Tasks"
+              />
+            </div>
           </div>
 
+          {!isDailyTasksRetracted && (
           <div className="rounded-xl border border-amber-500/25 bg-slate-900/75 p-4 shadow-sm">
             {todayPriorities.length === 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-800 px-3 py-3 text-xs text-slate-500">
@@ -1501,21 +1674,34 @@ export const ChecklistView: React.FC = () => {
               </div>
             )}
           </div>
+          )}
         </section>
       )}
 
       {/* 1. Recurring Sections (Daily / Weekly / Monthly with Rolling Consistency %) */}
       {(effectiveViewFilter === 'all' || effectiveViewFilter === 'recurring') && (
         <section className="space-y-3">
-          <div className="flex items-center gap-2 px-1">
-            <Repeat className="h-4 w-4 text-amber-400" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Recurring • {monthKey} Consistency % (Resets Monthly)
-            </h2>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div
+              className="flex items-center gap-2 cursor-pointer select-none"
+              onClick={toggleRecurringGroupRetracted}
+            >
+              <Repeat className="h-4 w-4 text-amber-400" />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Recurring • {monthKey} Consistency % (Resets Monthly)
+              </h2>
+            </div>
+            <RetractButton
+              isRetracted={isRecurringGroupRetracted}
+              onToggle={toggleRecurringGroupRetracted}
+              label="Recurring Tasks"
+            />
           </div>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {recurringSections.map(renderSectionCard)}
-          </div>
+          {!isRecurringGroupRetracted && (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {recurringSections.map(renderSectionCard)}
+            </div>
+          )}
         </section>
       )}
 
@@ -1535,12 +1721,23 @@ export const ChecklistView: React.FC = () => {
       {/* 2b. On Hold Section (Paused habits / checklist items — excluded from active consistency until resumed) */}
       {onHoldItems.length > 0 && (effectiveViewFilter === 'all' || effectiveViewFilter === 'on_hold') && (
         <section className="space-y-3">
-          <div className="flex items-center gap-2 px-1">
-            <PauseCircle className="h-4 w-4 text-slate-400" />
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              On Hold ({onHoldItems.length}) • Paused (Excluded from Daily/Monthly Consistency)
-            </h2>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div
+              className="flex items-center gap-2 cursor-pointer select-none"
+              onClick={toggleOnHoldRetracted}
+            >
+              <PauseCircle className="h-4 w-4 text-slate-400" />
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                On Hold ({onHoldItems.length}) • Paused (Excluded from Daily/Monthly Consistency)
+              </h2>
+            </div>
+            <RetractButton
+              isRetracted={isOnHoldRetracted}
+              onToggle={toggleOnHoldRetracted}
+              label="On Hold Tasks"
+            />
           </div>
+          {!isOnHoldRetracted && (
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-2">
             {onHoldItems.map((item) => {
               const prevLabel =
@@ -1604,6 +1801,7 @@ export const ChecklistView: React.FC = () => {
               );
             })}
           </div>
+          )}
         </section>
       )}
 
@@ -1611,7 +1809,10 @@ export const ChecklistView: React.FC = () => {
       {caps.repsBoard && (effectiveViewFilter === 'all' || effectiveViewFilter === 'tally') && (
         <section className="space-y-4 pt-2">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-2">
+            <div
+              className="flex items-center gap-2 cursor-pointer select-none"
+              onClick={toggleRepsBoardRetracted}
+            >
               <BarChart3 className="h-4 w-4 text-cyan-400" />
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                 Reps Board • Lifetime Volume Dashboard
@@ -1635,10 +1836,16 @@ export const ChecklistView: React.FC = () => {
                   </span>
                 </>
               )}
+              <RetractButton
+                isRetracted={isRepsBoardRetracted}
+                onToggle={toggleRepsBoardRetracted}
+                label="Reps Board"
+              />
             </div>
           </div>
 
           {/* Dashboard Container */}
+          {!isRepsBoardRetracted && (
           <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 sm:p-5 shadow-lg space-y-5">
 
             {/* Top Row: GWS Deep Work Volume + Regular Recurring Habit Volumes */}
@@ -2088,6 +2295,7 @@ export const ChecklistView: React.FC = () => {
               </form>
             </div>
           </div>
+          )}
         </section>
       )}
 

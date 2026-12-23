@@ -3,6 +3,8 @@ import { useStorage } from '../../context/StorageContext';
 import { getLevelCapabilities } from '../../lib/levelFeatures';
 import { loadProblemsLedgerView, loadSpreadsheetMatrixView } from '../../lib/chunkPrefetch';
 import { ErrorBoundary } from '../common/ErrorBoundary';
+import { RetractButton } from '../common/RetractButton';
+import { useRetractable } from '../../lib/useRetractable';
 import { SystemFlagModal, SystemFlagModalTab, inferFeatureFromFlag } from '../common/SystemFlagModal';
 import { AlertTriangle, Clock, Flag, LayoutDashboard, MapPin, Plus, Table, Wrench } from 'lucide-react';
 
@@ -25,6 +27,9 @@ export const DashboardView: React.FC = () => {
 
   const [focus, setFocus] = useState<DashboardFocus>('both');
   const [flagModalTab, setFlagModalTab] = useState<SystemFlagModalTab | null>(null);
+  const [signalsRetracted, toggleSignalsRetracted] = useRetractable('dashboard_signals', false);
+  const [matrixRetracted, toggleMatrixRetracted] = useRetractable('dashboard_matrix', false);
+  const [problemsRetracted, toggleProblemsRetracted] = useRetractable('dashboard_problems', false);
 
   const safeProblems = Array.isArray(problems) ? problems : [];
   const safeSystemFlags = Array.isArray(systemFlags) ? systemFlags : [];
@@ -111,17 +116,22 @@ export const DashboardView: React.FC = () => {
       {showSignals && (
         <section className="rounded-3xl border border-rose-500/30 bg-slate-900/90 p-5 shadow-xl space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+            <div
+              className="flex items-center gap-2.5 cursor-pointer select-none min-w-0 flex-1"
+              onClick={toggleSignalsRetracted}
+            >
               <div className="p-2 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-500/35 shrink-0">
                 <Flag className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm sm:text-base font-extrabold text-slate-100">
                   App Feels Off — Updates To Do ({openSystemFlags.length} pending)
                 </h2>
-                <p className="text-[11px] text-slate-400">
-                  Record when any feature in LEGIO feels off → builds your prioritized list of app updates to make.
-                </p>
+                {!signalsRetracted && (
+                  <p className="text-[11px] text-slate-400">
+                    Record when any feature in LEGIO feels off → builds your prioritized list of app updates to make.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -142,10 +152,16 @@ export const DashboardView: React.FC = () => {
                 <Wrench className="w-3.5 h-3.5" />
                 <span>Updates To Do ({openSystemFlags.length})</span>
               </button>
+              <RetractButton
+                isRetracted={signalsRetracted}
+                onToggle={toggleSignalsRetracted}
+                label="App Feels Off"
+              />
             </div>
           </div>
 
-          {openSystemFlags.length === 0 ? (
+          {!signalsRetracted && (
+            openSystemFlags.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
               <span>
                 No open system signals right now. Anytime anything in LEGIO feels off, hit{' '}
@@ -232,37 +248,83 @@ export const DashboardView: React.FC = () => {
                 );
               })}
             </div>
-          )}
+          ))}
         </section>
       )}
 
       {/* Weekly Matrix Section */}
       {showMatrix && (
         <section className="space-y-3">
-          <ErrorBoundary label="Weekly Matrix">
-            <Suspense fallback={<SectionFallback />}>
-              <SpreadsheetMatrixView />
-            </Suspense>
-          </ErrorBoundary>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div
+              className="flex items-center gap-2 cursor-pointer select-none"
+              onClick={toggleMatrixRetracted}
+            >
+              <Table className="w-4 h-4 text-amber-400" />
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                Weekly Matrix &amp; Consistency Archive
+              </h2>
+            </div>
+            <RetractButton
+              isRetracted={matrixRetracted}
+              onToggle={toggleMatrixRetracted}
+              label="Weekly Matrix"
+            />
+          </div>
+          {!matrixRetracted && (
+            <ErrorBoundary label="Weekly Matrix">
+              <Suspense fallback={<SectionFallback />}>
+                <SpreadsheetMatrixView />
+              </Suspense>
+            </ErrorBoundary>
+          )}
         </section>
       )}
 
       {/* Problems Section */}
       {showProblems && (
         <section className="space-y-3">
-          <ErrorBoundary label="Problems Ledger">
-            <Suspense fallback={<SectionFallback />}>
-              <ProblemsLedgerView />
-            </Suspense>
-          </ErrorBoundary>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div
+              className="flex items-center gap-2 cursor-pointer select-none"
+              onClick={toggleProblemsRetracted}
+            >
+              <AlertTriangle className="w-4 h-4 text-rose-400" />
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                Problems Ledger ({openProblemsCount} open
+                {testingProblemsCount > 0 ? ` · ${testingProblemsCount} testing` : ''})
+              </h2>
+            </div>
+            <RetractButton
+              isRetracted={problemsRetracted}
+              onToggle={toggleProblemsRetracted}
+              label="Problems Ledger"
+            />
+          </div>
+          {!problemsRetracted && (
+            <ErrorBoundary label="Problems Ledger">
+              <Suspense fallback={<SectionFallback />}>
+                <ProblemsLedgerView />
+              </Suspense>
+            </ErrorBoundary>
+          )}
         </section>
       )}
 
-      <SystemFlagModal
-        isOpen={flagModalTab !== null}
-        initialTab={flagModalTab || 'capture'}
-        onClose={() => setFlagModalTab(null)}
-      />
+      {flagModalTab !== null && (
+        <ErrorBoundary
+          variant="modal"
+          label="App Feels Off Modal"
+          resetLabel="Close"
+          onReset={() => setFlagModalTab(null)}
+        >
+          <SystemFlagModal
+            isOpen={flagModalTab !== null}
+            initialTab={flagModalTab || 'capture'}
+            onClose={() => setFlagModalTab(null)}
+          />
+        </ErrorBoundary>
+      )}
     </div>
   );
 };

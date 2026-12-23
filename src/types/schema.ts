@@ -366,6 +366,8 @@ export interface ChecklistCategory {
   name: string;
 }
 
+export type PriorityScale = 1 | 2 | 3; // 1 = Low, 2 = Medium, 3 = High
+
 export interface ChecklistItem {
   id: string;
   categoryId: string;
@@ -374,6 +376,9 @@ export interface ChecklistItem {
   previousRecurrence?: Exclude<ChecklistRecurrence, 'on_hold'>; // Remembered when paused to 'on_hold' so Resume restores it
   pausedAt?: string; // YYYY-MM-DD when moved to 'on_hold'
   completed: boolean; // Used when recurrence === 'none'
+  completedAt?: string; // YYYY-MM-DD when a One-Off task was marked done (used in End-of-Week Review)
+  urgency?: PriorityScale; // 2-parameter Priority: Urgency level (1 Low · 2 Med · 3 High)
+  importance?: PriorityScale; // 2-parameter Priority: Importance level (1 Low · 2 Med · 3 High)
   completedPeriods?: string[]; // Stores 'YYYY-MM-DD' for daily/tally logs, 'week_N' for weekly, 'YYYY-MM' for monthly
   totalCount?: number; // Used when recurrence === 'tally' (cumulative total done — never resets, excluded from weekly matrix)
   volumePerRep?: number; // Optional volume per single rep (e.g. 5 for "5 min guitar session", 500 for "500 ml hydrate")

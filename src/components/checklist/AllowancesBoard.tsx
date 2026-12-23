@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { useStorage } from '../../context/StorageContext';
 import { AllowanceItem, AllowancePeriod, ProblemColorKey } from '../../types/schema';
 import { PROBLEM_COLOR_STYLES } from '../../lib/problems';
+import { useRetractable } from '../../lib/useRetractable';
+import { RetractButton } from '../common/RetractButton';
 import {
   Minus,
   Plus,
@@ -72,6 +74,7 @@ export const AllowancesBoard: React.FC<AllowancesBoardProps> = ({
   const [editingNameText, setEditingNameText] = useState('');
   const [editingLimitId, setEditingLimitId] = useState<string | null>(null);
   const [editingLimitText, setEditingLimitText] = useState('');
+  const [isRetracted, toggleRetracted] = useRetractable('allowances_board', false);
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
 
   // Inline create form state
@@ -222,7 +225,10 @@ export const AllowancesBoard: React.FC<AllowancesBoardProps> = ({
     <section className="space-y-4 pt-2">
       {/* Section Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          className="flex flex-wrap items-center gap-2 cursor-pointer select-none"
+          onClick={toggleRetracted}
+        >
           <Wallet className="h-4 w-4 text-amber-400" />
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             Allowances &amp; Quotas • Daily / Weekly / Monthly Budgets
@@ -242,32 +248,42 @@ export const AllowancesBoard: React.FC<AllowancesBoardProps> = ({
           )}
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5">
-          {(
-            [
-              { id: 'all', label: `All (${allowanceItems.length})` },
-              { id: 'daily', label: 'Daily' },
-              { id: 'weekly', label: 'Weekly' },
-              { id: 'monthly', label: 'Monthly' }
-            ] as const
-          ).map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setPeriodFilter(tab.id)}
-              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                periodFilter === tab.id
-                  ? 'bg-amber-500/20 text-amber-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          {!isRetracted && (
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5">
+              {(
+                [
+                  { id: 'all', label: `All (${allowanceItems.length})` },
+                  { id: 'daily', label: 'Daily' },
+                  { id: 'weekly', label: 'Weekly' },
+                  { id: 'monthly', label: 'Monthly' }
+                ] as const
+              ).map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setPeriodFilter(tab.id)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    periodFilter === tab.id
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <RetractButton
+            isRetracted={isRetracted}
+            onToggle={toggleRetracted}
+            label="Allowances & Quotas"
+          />
         </div>
       </div>
 
       {/* Main Board Container */}
+      {!isRetracted && (
       <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-slate-900/95 via-slate-900/90 to-amber-950/15 p-4 sm:p-5 space-y-4 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span>
@@ -729,6 +745,7 @@ export const AllowancesBoard: React.FC<AllowancesBoardProps> = ({
           </div>
         </form>
       </div>
+      )}
     </section>
   );
 };

@@ -27,6 +27,7 @@ import { TopFocusesEditor } from '../common/TopFocusesEditor';
 import { ScoreboardEditor } from '../common/ScoreboardEditor';
 import { ProblemLoggerPanel } from '../problems/ProblemLoggerPanel';
 import { FastDailyReviewCard } from './FastDailyReviewCard';
+import { WeeklyOneOffReviewCard } from './WeeklyOneOffReviewCard';
 import {
   loadMacroReviewView,
   loadProblemsLedgerView,
@@ -3615,6 +3616,13 @@ export const ReviewHub: React.FC = () => {
               </>
             );
           })()}
+
+          {/* End-of-Week One-Off Tasks Review & Priority Triage (Urgency × Importance) */}
+          <WeeklyOneOffReviewCard
+            weekNumber={targetPlanForReview.weekNumber}
+            weekStartDate={targetPlanForReview.startDate}
+            weekEndDate={targetPlanForReview.endDate}
+          />
 
           {/* Goal Fulfillment & Unlocked Rewards Summary */}
           {(() => {
